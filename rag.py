@@ -21,7 +21,8 @@ def index_document(source, text, collection):
     return len(chunks)
 
 def answer_with_rag(question, collection, history = None):
-    results = collection.query(query_embeddings = embed([question]), n_results = 5)
+    search_query = rewrite_query(question, history)
+    results = collection.query(query_embeddings = embed([search_query]), n_results = 5)
     chunks = results["documents"][0]
     metadatas = results["metadatas"][0] 
     distances = results["distances"][0]
@@ -42,7 +43,7 @@ def answer_with_rag(question, collection, history = None):
     {context}
 
     [질문]
-    {question}"""
+    {search_query}"""
 
     response = llm.chat.completions.create(
         model = "openrouter/free",
@@ -53,3 +54,31 @@ def answer_with_rag(question, collection, history = None):
         "answer": response.choices[0].message.content,
         "sources": metadatas
         }
+
+def rewrite_query(question, history):
+    if not history:
+        return question
+    
+    conversation = "\n".join(
+        f"{m['role']}: {m['content']}" for m in history[-6:]
+    )
+
+    prompt = f"""아래 대화 기록을 참고해 후속 질문을 문서 검색에 쓸 수 있는
+    독립적인 한 문장 질문으로 다시 쓰세요. 질문만 출력하고 다른 말은 쓰지 마세요.
+
+    [대화 기록]
+    {conversation}
+
+    [후속 질문]
+    {question}"""
+
+    try:
+        response = llm.chat.completions.create(
+            model = "openrouter/free",
+            messages = [{"role": "user", "content": prompt}],
+        )
+        
+        return response.choices[0].message.content.strip()
+        
+    except Exception:
+        return question
