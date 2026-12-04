@@ -82,7 +82,21 @@ def test_stream_failure_sends_message_and_does_not_save(tmp_path, monkeypatch):
     response = client.post("/ask-stream", json={"session_id": "c", "question": "hi"})
     
     assert "AI 서비스 요청에 실패했습니다." in response.text
-    assert database.get_messages("c")  == []
+    assert database.get_messages("c") == []
+
+def test_stream_returns_502_when_fails_before_first_chunk(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
+    database.init_database()
+
+    async def fake_create(*args, **kwargs):
+        raise Exception("fail")
+    
+    monkeypatch.setattr(main.client.chat.completions, "create", fake_create)
+
+    response = client.post("/ask-stream", json = {"session_id": "c", "question": "hi"})
+
+    assert response.status_code == 502
+    assert database.get_messages("c") == []
 
 def test_ask_doc_returns_fake_answer(monkeypatch):
     def fake_answer_with_rag(question, collection, history):

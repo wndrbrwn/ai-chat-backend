@@ -52,8 +52,7 @@ async def stream_ai_response(session_id, question, messages):
     
     except Exception:
         logger.exception("OpenRouter 요청 실패")
-        yield "AI 서비스 요청에 실패했습니다."
-        return
+        raise
 
     answer = "".join(chunks)
     save_exchange(session_id, question, answer)
@@ -126,11 +125,28 @@ async def ask_ai(data: ChatRequest):
 @app.post("/ask-stream")
 async def ask_stream(data: ChatRequest):
     messages = get_messages(data.session_id)
-    return StreamingResponse(
-        stream_ai_response(data.session_id, data.question, messages),
-        media_type = "text/plain"
-    )
+    gen = stream_ai_response(data.session_id, data.question, messages)
 
+    try:
+        first = await anext(gen)
+    
+    except StopAsyncIteration:
+        first = ""
+    
+    except Exception:
+        raise HTTPException(
+            status_code = 502,
+            detail = "AI 서비스 요청에 실패했습니다."
+        )
+
+    async def stream_with_first():
+        if first:
+            yield first
+        async for text in gen:
+            yield text
+
+    return StreamingResponse(stream_with_first(), media_type = "text/plain")        
+    
 @app.post("/ask-doc")
 def ask_doc(data: ChatRequest):
     history = get_messages(data.session_id)
