@@ -9,7 +9,7 @@ from database import get_messages
 
 client = TestClient(main.app)
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def temp_db(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
