@@ -16,7 +16,48 @@ class FakeCollection_2:
             "metadatas": [[{"source": "a.txt", "chunk": 0}]],
             "distances": [[0.5]],
             }    
-    
+
+def make_response(content = None, tool_calls = None):
+    msg = SimpleNamespace(content = content, tool_calls = tool_calls)
+    return SimpleNamespace(choices = [SimpleNamespace(message = msg)])
+
+def test_answer_with_tools_searches_then_answers(monkeypatch):
+    call = SimpleNamespace(
+        id = "c1",
+        function = SimpleNamespace(name = "search_docs", arguments = '{"query": "크레딧"}'),
+    )
+    responses = iter([
+        make_response(tool_calls = [call]),
+        make_response(content = "최종 답변"),
+    ])
+    calls = []
+
+    monkeypatch.setattr(rag.llm.chat.completions, "create", lambda **kw: next(responses))
+    monkeypatch.setattr(rag, "search_docs", lambda q, c: calls.append(q) or "문서 내용")
+
+    result = rag.answer_with_tools("질문", [], None)
+
+    assert result == "최종 답변"
+    assert calls == ["크레딧"] 
+
+def test_answer_with_tools_gives_up_after_3_rounds(monkeypatch):
+    call = SimpleNamespace(
+        id = "c1",
+        function = SimpleNamespace(name = "search_docs", arguments = '{"query": "크레딧"}'),
+    )
+    calls = []
+
+    monkeypatch.setattr(
+        rag.llm.chat.completions, "create",
+        lambda **kw: make_response(tool_calls = [call])
+    )
+    monkeypatch.setattr(rag, "search_docs", lambda q, c: calls.append(q) or "문서 내용")
+
+    result = rag.answer_with_tools("질문", [], None)
+
+    assert result == "문서에서 찾을 수 없습니다."
+    assert calls == ["크레딧", "크레딧", "크레딧"]     
+
 def test_answer_with_rag_returns_not_found_when_all_chunks_far(monkeypatch):
     monkeypatch.setattr(rag, "embed", lambda texts: [[0.0]])
 
