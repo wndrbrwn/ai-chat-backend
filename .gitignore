@@ -6,4 +6,5 @@ __pycache__/
 *.sqlite
 *.sqlite3
 chat_history.json
-chroma_db.DS_Store
+chroma_db/
+.DS_Store
