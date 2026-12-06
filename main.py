@@ -10,7 +10,7 @@ from database import (
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
-from rag import answer_with_rag, collection, index_document
+from rag import answer_with_rag, answer_with_tools, collection, index_document
 from fastapi.responses import StreamingResponse
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
@@ -161,6 +161,19 @@ def ask_doc(data: ChatRequest):
         )
     save_exchange(data.session_id, data.question, result["answer"])
     return {"answer": result["answer"], "sources": result["sources"]}
+
+@app.post("/ask-agent")
+def ask_agent(data: ChatRequest):
+    history = get_messages(data.session_id)
+
+    try:
+        answer = answer_with_tools(data.question, history, collection)
+    except Exception:
+        logger.exception("에이전트 요청 실패")
+        raise HTTPException(status_code = 502, detail = "AI 서비스 요청에 실패했습니다.")
+    
+    save_exchange(data.session_id, data.question, answer)
+    return {"answer": answer}
 
 @app.post("/documents")
 def upload_document(file: UploadFile = File(...)):

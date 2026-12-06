@@ -164,3 +164,23 @@ def test_upload_document_payload_too_large():
     )
 
     assert response.status_code == 413
+
+def test_ask_agent_success_and_saves(monkeypatch, temp_db):
+    monkeypatch.setattr(main, "answer_with_tools", lambda q, h, c: "fake answer")
+
+    response = client.post("/ask-agent", json = {"session_id": "d", "question": "hi"})
+
+    assert response.status_code == 200
+    assert response.json() == {"answer": "fake answer"}
+    assert len(database.get_messages("d")) == 2
+
+
+def test_ask_agent_failure_returns_502(monkeypatch, temp_db):
+    def fake(q, h, c):
+        raise Exception("fail")
+    monkeypatch.setattr(main, "answer_with_tools", fake)
+
+    response = client.post("/ask-agent", json = {"session_id": "e", "question": "hi"})
+
+    assert response.status_code == 502
+    assert database.get_messages("e") == []

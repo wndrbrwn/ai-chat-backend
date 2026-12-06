@@ -1,4 +1,5 @@
 import os
+import json
 import chromadb
 from openai import OpenAI
 from embed_demo import embed
@@ -11,6 +12,26 @@ llm = OpenAI(
     base_url = "https://openrouter.ai/api/v1",
     api_key = os.environ["OPENROUTER_API_KEY"],
 )
+TOOL_MODEL = os.getenv("TOOL_MODEL", "openrouter/free")
+
+SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_docs",
+        "description": "사용자가 업로드한 문서의 내용을 묻는 질문일 때 관련 문서 조각을 검색한다. 인사나 일반 대화에는 사용하지 않는다.",
+        "parameters": { "type": "object", "properties": {
+            "query": {"type": "string", 
+                      "description": "문서에서 검색할 내용이나 사용자의 질문입니다."
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+def search_docs(query, collection):
+    results = collection.query(query_embeddings = embed([query]), n_results = 5)
+    return "\n\n".join(results["documents"][0])
 
 def index_document(source, text, collection):
     collection.delete(where = {"source": source})
@@ -54,6 +75,46 @@ def answer_with_rag(question, collection, history = None):
         "answer": response.choices[0].message.content,
         "sources": metadatas
         }
+
+def answer_with_tools(question, history, collection):
+    messages = [
+        {
+            "role": "system",
+            "content": "반드시 제공된 문서 내용에 근거하여 답변하고, 문서에서 근거를 찾을 수 없으면 추측하지 말고 모른다고 답하세요."
+        }
+    ] + history[-6:] + [
+        {
+            "role": "user",
+            "content": question
+        }
+    ]
+
+    for _ in range(3):
+        response = llm.chat.completions.create(
+            model="openrouter/free",
+            messages=messages,
+            tools=[SEARCH_TOOL],
+        )
+        msg = response.choices[0].message
+
+        if not msg.tool_calls:
+            return msg.content
+
+        messages.append(msg)
+
+        for call in msg.tool_calls:
+            args = json.loads(call.function.arguments)
+            result = search_docs(args["query"], collection)
+
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": result
+            })
+
+    return "문서에서 찾을 수 없습니다."
+
+   
 
 def rewrite_query(question, history):
     if not history:
