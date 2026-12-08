@@ -1,17 +1,22 @@
 import os
 import logging
+import sqlite3
 from database import (
     init_database,
     get_messages,
     get_sessions,
     delete_messages,
-    save_exchange
+    save_exchange,
+    create_user,
+    get_user
 )
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
 from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
 from rag import answer_with_rag, answer_with_tools, collection, index_document
 from fastapi.responses import StreamingResponse
+from fastapi.security import OAuth2PasswordRequestForm
+from auth import hash_password, verify_password, create_access_token
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
 
@@ -87,6 +92,29 @@ class DocRequest(BaseModel):
 class UserMessage(BaseModel):
     name: str
     message: str
+
+class SignupRequest(BaseModel):
+    username: str = Field(min_length=3)
+    password: str = Field(min_length=8)
+
+@app.post("/signup", status_code=201)
+def signup(data: SignupRequest):
+    try:
+        create_user(data.username, hash_password(data.password))
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code = 409, detail = "이미 존재하는 사용자입니다.")
+    return {"username": data.username}
+
+@app.post("/login")
+def login(form: OAuth2PasswordRequestForm = Depends()):
+    user = get_user(form.username)
+    if user is None or not verify_password(form.password, user["password_hash"]):
+        raise HTTPException(status_code = 401, detail = "아이디 또는 비밀번호가 올바르지 않습니다.")
+    
+    return {
+        "access_token": create_access_token(form.username),
+        "token_type": "bearer"
+    }
 
 @app.get("/")
 def root():
@@ -218,5 +246,7 @@ def delete_session(session_id:str):
 @app.get("/sessions")
 def list_sessions():
     return {"sessions": get_sessions()}
+
+
 
 

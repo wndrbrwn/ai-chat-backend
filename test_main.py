@@ -184,3 +184,27 @@ def test_ask_agent_failure_returns_502(monkeypatch, temp_db):
 
     assert response.status_code == 502
     assert database.get_messages("e") == []
+
+def test_signup_success(temp_db):
+    response = client.post("/signup", json = {"username": "userA", "password": "password123"})
+
+    assert response.status_code == 201
+    assert response.json() == {"username": "userA"}
+
+def test_signup_duplicate_username(temp_db):
+    payload = {"username": "userA", "password": "password123"}
+
+    client.post("/signup", json = payload)
+
+    response = client.post("signup", json = payload)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "이미 존재하는 사용자입니다."
+
+def test_login_wrong_password(temp_db):
+    client.post("/signup", json={"username": "userA", "password": "password123"})
+
+    response = client.post("/login", data = {"username": "userA", "password": "wrongpassword"})
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "아이디 또는 비밀번호가 올바르지 않습니다."

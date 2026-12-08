@@ -1,7 +1,4 @@
 import os
-
-os.environ.setdefault("JWT_SECRET", "test-secret-key-for-tests-only")
-
 import auth
 
 def test_password_hash_and_verify():

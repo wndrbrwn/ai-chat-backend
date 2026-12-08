@@ -16,9 +16,47 @@ def init_database():
                 content TEXT NOT NULL
             )
         """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL
+            )
+        """)
         
         conn.commit()
 
+    finally:
+        conn.close()
+
+def create_user(username, password_hash):
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn.execute(
+            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+            (username, password_hash)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+def get_user(username):
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.execute(
+            "SELECT username, password_hash FROM users WHERE username = ?",
+            (username,)
+        )
+        row = cursor.fetchone()
+
+        if row is None:
+            return None
+        
+        return {
+            "username": row[0],
+            "password_hash": row[1]
+        }
     finally:
         conn.close()
 
