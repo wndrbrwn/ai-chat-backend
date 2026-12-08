@@ -1,6 +1,8 @@
 import os
 import logging
 import sqlite3
+from dotenv import load_dotenv
+load_dotenv()
 from database import (
     init_database,
     get_messages,
@@ -15,10 +17,12 @@ from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
 from rag import answer_with_rag, answer_with_tools, collection, index_document
 from fastapi.responses import StreamingResponse
-from fastapi.security import OAuth2PasswordRequestForm
-from auth import hash_password, verify_password, create_access_token
+from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
+from auth import hash_password, verify_password, create_access_token, decode_access_token
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl = "login")
 
 async def get_ai_response(question, messages):
     request_messages = messages[-6:] + [
@@ -61,6 +65,20 @@ async def stream_ai_response(session_id, question, messages):
 
     answer = "".join(chunks)
     save_exchange(session_id, question, answer)
+
+def get_current_user(token: str = Depends(oauth2_scheme)):
+    username = decode_access_token(token)
+    
+    if username is None:
+        raise HTTPException(status_code = 401, detail = "유효하지 않은 토큰입니다.", headers = {"WWW-Authenticate": "Bearer"},)
+    
+    user = get_user(username)
+    
+    if user is None:
+        raise HTTPException(status_code = 401, detail = "유효하지 않은 토큰입니다.", headers = {"WWW-Authenticate": "Bearer"},)
+    
+    return user
+
 
 app = FastAPI()
 init_database()
@@ -129,7 +147,7 @@ def receive_message(data: UserMessage):
     return {"reply": f"{data.name}님, {data.message} 메시지를 받았습니다."}
 
 @app.post("/ask")
-async def ask_ai(data: ChatRequest):
+async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_user)):
     # 1. 데이터베이스에서 이전 대화 불러오기
     messages = get_messages(data.session_id)
 

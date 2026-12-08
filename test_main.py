@@ -13,8 +13,17 @@ client = TestClient(main.app)
 def temp_db(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
-    
-def test_ask_returns_fake_answer(tmp_path, monkeypatch):
+
+@pytest.fixture
+def auth_override():
+    main.app.dependency_overrides[main.get_current_user] = (
+        lambda: {"username": "testuser"}
+    )
+
+    yield
+    main.app.dependency_overrides.clear()
+
+def test_ask_returns_fake_answer(tmp_path, monkeypatch, auth_override):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
     async def fake_ai(question, message):
@@ -30,7 +39,7 @@ def test_ask_returns_fake_answer(tmp_path, monkeypatch):
         {"role": "assistant", "content": "fake answer"}
         ]
 
-def test_ask_returns_502_when_ai_fails(tmp_path, monkeypatch):
+def test_ask_returns_502_when_ai_fails(tmp_path, monkeypatch, auth_override):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
 
@@ -208,3 +217,67 @@ def test_login_wrong_password(temp_db):
 
     assert response.status_code == 401
     assert response.json()["detail"] == "아이디 또는 비밀번호가 올바르지 않습니다."
+
+def test_ask_without_token_returns_401(temp_db):
+    response = client.post("/ask", json={"session_id": "test", "question": "안녕하세요"})
+
+    assert response.status_code == 401
+
+def test_ask_invalid_token_returns_401(temp_db):
+    response = client.post("/ask",
+        json={
+            "session_id": "test",
+            "question": "안녕하세요"
+        },
+        headers={
+            "Authorization": "Bearer invalid-token"
+        }
+    )
+
+    assert response.status_code == 401
+
+def test_ask_with_real_token(monkeypatch, temp_db):
+    # 1. 회원가입
+    signup_response = client.post(
+        "/signup",
+        json={
+            "username": "userA",
+            "password": "password123"
+        }
+    )
+
+    assert signup_response.status_code == 201
+
+    # 2. 로그인
+    login_response = client.post(
+        "/login",
+        data={
+            "username": "userA",
+            "password": "password123"
+        }
+    )
+
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+
+    # 3. 기존 /ask 테스트와 같은 방식으로 AI 호출을 monkeypatch
+    async def fake_ai(question, message):
+        return "fake answer"
+
+    monkeypatch.setattr(main, "get_ai_response", fake_ai)
+    
+    # 4. 실제 JWT를 넣어 /ask 호출
+
+    response = client.post(
+        "/ask",
+        json={
+            "session_id": "test",
+            "question": "안녕하세요"
+        },
+        headers={
+            "Authorization": f"Bearer {token}"
+        }
+    )
+
+    assert response.status_code == 200
