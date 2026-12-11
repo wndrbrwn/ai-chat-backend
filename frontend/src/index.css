@@ -1,0 +1,110 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+button {
+  cursor: pointer;
+  padding: 8px 12px;
+}
+input,
+select {
+  padding: 8px;
+}
+.error {
+  color: #c0392b;
+  margin: 8px 0;
+}
+
+.login {
+  max-width: 320px;
+  margin: 80px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+.row button {
+  flex: 1;
+}
+
+.app {
+  display: flex;
+  height: 100vh;
+}
+aside {
+  width: 220px;
+  border-right: 1px solid #ddd;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+aside ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+aside li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px;
+  border-radius: 6px;
+}
+aside li span {
+  flex: 1;
+  cursor: pointer;
+}
+aside li.active {
+  background: #eef3ff;
+}
+.icon {
+  padding: 0 6px;
+  border: none;
+  background: none;
+}
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  min-width: 0;
+}
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.msg {
+  max-width: 75%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+}
+.msg.user {
+  align-self: flex-end;
+  background: #dbe8ff;
+}
+.msg.assistant {
+  align-self: flex-start;
+  background: #f1f1f1;
+}
+.composer {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.composer input {
+  flex: 1;
+}

@@ -19,6 +19,7 @@ from rag import answer_with_rag, answer_with_tools, collection, index_document
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from auth import hash_password, verify_password, create_access_token, decode_access_token
+from fastapi.middleware.cors import CORSMiddleware
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
 
@@ -81,6 +82,12 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
 
 
 app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 init_database()
 logging.basicConfig(
     level = logging.INFO,
@@ -265,6 +272,9 @@ def delete_session(session_id: str, user: dict = Depends(get_current_user)):
 def list_sessions(user: dict = Depends(get_current_user)):
     return {"sessions": get_sessions(user["username"])}
 
+@app.get("/sessions/{session_id}/messages")
+def list_messages(session_id: str, user: dict = Depends(get_current_user)):
+    return {"messages": get_messages(user["username"], session_id)}
 
 
 
