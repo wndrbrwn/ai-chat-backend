@@ -295,3 +295,17 @@ def test_other_user_cannot_delete_session():
 
     assert res.status_code == 404
     assert len(get_messages("user_a", "s1")) == 2
+
+def test_list_messages_returns_only_own(temp_db, auth_override):
+    save_exchange("testuser", "s1", "질문", "답변")
+    save_exchange("other", "s1", "남의 질문", "남의 답변")
+
+    res = client.get("/sessions/s1/messages")
+
+    assert res.status_code == 200
+    assert res.json() == {
+    "messages": [
+            {"role": "user", "content": "질문"},
+            {"role": "assistant", "content": "답변"}
+        ]
+    }
