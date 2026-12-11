@@ -2,6 +2,7 @@ import json
 from rag import collection
 from embed_demo import embed
 
+EVAL_USER = "eval_user"
 DOC_PATH = "openrouter_terms.txt"
 KS = [1, 3, 5, 8]
 
@@ -9,7 +10,10 @@ def normalize(text):
     return " ".join(text.split())
 
 def search(question, n_results):
-    results = collection.query(query_embeddings = embed([question]), n_results = n_results)
+    results = collection.query(
+        query_embeddings = embed([question]),
+        n_results = n_results,
+        where = {"username": EVAL_USER},)
     return results["documents"][0]
 
 def main():
@@ -39,7 +43,7 @@ def main():
         print(f"hit rate@{k}: {hits[k]} / {len(items)} = {hits[k] / len(items):.0%}")
     print("k = 8에서도 실패:",missed)
 
-    all_chunks = collection.get()["documents"]
+    all_chunks = collection.get(where = {"username": EVAL_USER})["documents"]
 
     for item in items:
         evidence = normalize(item["evidence"])

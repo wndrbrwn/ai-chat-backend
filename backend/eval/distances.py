@@ -2,6 +2,8 @@ import json
 from rag import collection
 from embed_demo import embed
 
+EVAL_USER = "eval_user"
+
 in_doc = ["How are users advised to keep track of revisions to the agreement?", 
           "Which organization is identified as the operator of the platform?",
           "What form of court proceeding do both parties agree to give up?"]
@@ -18,6 +20,7 @@ def top_distance(question):
         query_embeddings = embed([question]),
         n_results = 1,
         include = ["distances"],
+        where = {"username": EVAL_USER}
     )
     return results["distances"][0][0]
 

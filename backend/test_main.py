@@ -113,7 +113,7 @@ def test_stream_returns_502_when_fails_before_first_chunk(tmp_path, monkeypatch,
     assert database.get_messages("testuser", "c") == []
 
 def test_ask_doc_returns_fake_answer(monkeypatch, auth_override):
-    def fake_answer_with_rag(question, collection, history):
+    def fake_answer_with_rag(question, collection, history, username):
         return {"answer": "fake answer",
                 "sources": []}
 
@@ -126,7 +126,7 @@ def test_ask_doc_returns_fake_answer(monkeypatch, auth_override):
                                "sources": []}
 
 def test_ask_doc_returns_502_when_rag_fails(monkeypatch, auth_override):
-    def fake_answer_with_rag(question, collection, history):
+    def fake_answer_with_rag(question, collection, history, username):
         raise Exception("RAG 실패")
 
     monkeypatch.setattr(main, "answer_with_rag", fake_answer_with_rag)
@@ -137,7 +137,7 @@ def test_ask_doc_returns_502_when_rag_fails(monkeypatch, auth_override):
     assert response.json()["detail"] == "문서 질의에 실패했습니다."
 
 def test_ask_doc_save_exchange_success(monkeypatch, temp_db, auth_override):
-    monkeypatch.setattr(main, "answer_with_rag", lambda question, collection, history: 
+    monkeypatch.setattr(main, "answer_with_rag", lambda question, collection, history, username: 
         {
         "answer": "hello",
         "sources": "a"
@@ -153,7 +153,7 @@ def test_ask_doc_save_exchange_success(monkeypatch, temp_db, auth_override):
     assert [m["role"] for m in saved] == ["user", "assistant"]
 
 def test_upload_document_success(monkeypatch, auth_override):
-    monkeypatch.setattr("main.index_document", lambda source, text, collection: 3)
+    monkeypatch.setattr("main.index_document", lambda source, text, collection, username: 3)
 
     response = client.post(
         "/documents", 
@@ -180,7 +180,7 @@ def test_upload_document_payload_too_large(auth_override):
     assert response.status_code == 413
 
 def test_ask_agent_success_and_saves(monkeypatch, temp_db, auth_override):
-    monkeypatch.setattr(main, "answer_with_tools", lambda q, h, c: "fake answer")
+    monkeypatch.setattr(main, "answer_with_tools", lambda q, h, c, u: "fake answer")
 
     response = client.post("/ask-agent", json = {"session_id": "d", "question": "hi"})
 
@@ -190,7 +190,7 @@ def test_ask_agent_success_and_saves(monkeypatch, temp_db, auth_override):
 
 
 def test_ask_agent_failure_returns_502(monkeypatch, temp_db, auth_override):
-    def fake(q, h, c):
+    def fake(q, h, c, u):
         raise Exception("fail")
     monkeypatch.setattr(main, "answer_with_tools", fake)
 
@@ -309,3 +309,7 @@ def test_list_messages_returns_only_own(temp_db, auth_override):
             {"role": "assistant", "content": "답변"}
         ]
     }
+
+def test_upload_document_without_token_returns_401():
+    response = client.post("/documents", files = {"file": ("a.txt", b"hi", "text/plain")})
+    assert response.status_code == 401

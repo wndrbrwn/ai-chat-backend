@@ -204,7 +204,7 @@ async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_user)):
 def ask_doc(data: ChatRequest, user: dict = Depends(get_current_user)):
     history = get_messages(user["username"], data.session_id)
     try:
-        result = answer_with_rag(data.question, collection, history)
+        result = answer_with_rag(data.question, collection, history, user["username"])
     
     except Exception:
         logger.exception("RAG 요청 실패")
@@ -220,7 +220,7 @@ def ask_agent(data: ChatRequest, user: dict = Depends(get_current_user)):
     history = get_messages(user["username"], data.session_id)
 
     try:
-        answer = answer_with_tools(data.question, history, collection)
+        answer = answer_with_tools(data.question, history, collection, user["username"])
     except Exception:
         logger.exception("에이전트 요청 실패")
         raise HTTPException(status_code = 502, detail = "AI 서비스 요청에 실패했습니다.")
@@ -248,7 +248,7 @@ def upload_document(file: UploadFile = File(...), user: dict = Depends(get_curre
         raise HTTPException(status_code = 400, detail = "빈 파일입니다.")
 
     try:
-        count = index_document(file.filename, text, collection)
+        count = index_document(file.filename, text, collection, user["username"])
 
     except Exception:
         logger.exception("문서 색인 실패")

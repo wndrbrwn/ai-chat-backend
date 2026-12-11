@@ -29,21 +29,21 @@ SEARCH_TOOL = {
     },
 }
 
-def search_docs(query, collection):
-    results = collection.query(query_embeddings = embed([query]), n_results = 5)
+def search_docs(query, collection, username):
+    results = collection.query(query_embeddings = embed([query]), n_results = 5, where = {"username": username},)
     return "\n\n".join(results["documents"][0])
 
-def index_document(source, text, collection):
-    collection.delete(where = {"source": source})
+def index_document(source, text, collection, username):
+    collection.delete(where = {"$and": [{"source": source}, {"username": username}]})
     chunks = chunk_text(text, 600, 120)
-    ids = [f"{source} - {i}" for i in range(len(chunks))]
-    metadatas = [{"source": source, "chunk": i} for i in range(len(chunks))]
+    ids = [f"{username} - {source} - {i}" for i in range(len(chunks))]
+    metadatas = [{"source": source, "chunk": i, "username": username} for i in range(len(chunks))]
     collection.upsert(ids = ids, documents = chunks, embeddings = embed(chunks), metadatas = metadatas)
     return len(chunks)
 
-def answer_with_rag(question, collection, history = None):
+def answer_with_rag(question, collection, history, username):
     search_query = rewrite_query(question, history)
-    results = collection.query(query_embeddings = embed([search_query]), n_results = 5)
+    results = collection.query(query_embeddings = embed([search_query]), n_results = 5, where = {"username": username},)
     chunks = results["documents"][0]
     metadatas = results["metadatas"][0] 
     distances = results["distances"][0]
@@ -76,7 +76,7 @@ def answer_with_rag(question, collection, history = None):
         "sources": metadatas
         }
 
-def answer_with_tools(question, history, collection):
+def answer_with_tools(question, history, collection, username):
     messages = [
         {
             "role": "system",
@@ -104,7 +104,7 @@ def answer_with_tools(question, history, collection):
 
         for call in msg.tool_calls:
             args = json.loads(call.function.arguments)
-            result = search_docs(args["query"], collection)
+            result = search_docs(args["query"], collection, username)
 
             messages.append({
                 "role": "tool",
