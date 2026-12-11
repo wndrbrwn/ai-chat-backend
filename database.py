@@ -12,6 +12,7 @@ def init_database():
             CREATE TABLE IF NOT EXISTS chat_messages (
                 message_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
+                username TEXT NOT NULL,
                 role TEXT NOT NULL,
                 content TEXT NOT NULL
             )
@@ -60,39 +61,22 @@ def get_user(username):
     finally:
         conn.close()
 
-def save_message(session_id, role, content):
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        cursor = conn.cursor()
-        
-        cursor.execute("""
-            INSERT INTO chat_messages(session_id, role, content)
-            VALUES(?, ?, ?)
-            """,
-            (session_id, role, content)
-            )
-        
-        conn.commit()
-    
-    finally:
-        conn.close()
-
-def save_exchange(session_id, question, answer):
+def save_exchange(username, session_id, question, answer):
     conn = sqlite3.connect(DB_PATH)
 
     try:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO chat_messages(session_id, role, content)
-            VALUES(?, ?, ?)
+            INSERT INTO chat_messages(username, session_id, role, content)
+            VALUES(?, ?, ?, ?)
             """,
-            (session_id, "user", question)
+            (username, session_id, "user", question)
             )
         cursor.execute("""
-            INSERT INTO chat_messages(session_id, role, content)
-            VALUES(?, ?, ?)
+            INSERT INTO chat_messages(username, session_id, role, content)
+            VALUES(?, ?, ?, ?)
             """,
-            (session_id, "assistant", answer)
+            (username, session_id, "assistant", answer)
             )
         conn.commit()
     except Exception:
@@ -102,24 +86,24 @@ def save_exchange(session_id, question, answer):
     finally:
         conn.close()
 
-def get_messages(session_id):
+def get_messages(username, session_id):
     conn = sqlite3.connect(DB_PATH)
 
     try:
         cursor = conn.cursor()
 
         cursor.execute("""
-            SELECT message_id, session_id, role, content
+            SELECT role, content
             FROM chat_messages
-            WHERE session_id = ?
+            WHERE session_id = ? AND username = ?
             ORDER BY message_id
-            """, (session_id,))
+            """, (session_id, username,))
 
         rows = cursor.fetchall()
         
         messages = []
 
-        for message_id, session_id, role, content in rows:
+        for role, content in rows:
             messages.append({
                 "role": role,
                 "content": content
@@ -131,15 +115,18 @@ def get_messages(session_id):
         conn.close()
     
 
-def delete_messages(session_id):
+def delete_messages(username, session_id):
     conn = sqlite3.connect(DB_PATH)
 
     try:
         cursor = conn.cursor()
 
         cursor.execute(
-            "DELETE FROM chat_messages WHERE session_id = ?",
-            (session_id,)
+            """
+            DELETE FROM chat_messages 
+            WHERE session_id = ? AND username = ?
+            """,
+            (session_id, username)
             )
 
         conn.commit()
@@ -166,7 +153,7 @@ def update_message(message_id, new_content):
     finally:
         conn.close()
 
-def get_sessions():
+def get_sessions(username):
     conn = sqlite3.connect(DB_PATH)
 
     try:    
@@ -175,8 +162,9 @@ def get_sessions():
         cursor.execute("""
             SELECT DISTINCT session_id
             FROM chat_messages
+            WHERE username = ?
             ORDER BY session_id
-        """)
+        """, (username,))
 
         rows = cursor.fetchall()
 

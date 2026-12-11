@@ -36,7 +36,7 @@ async def get_ai_response(question, messages):
     answer = response.choices[0].message.content
     return answer
 
-async def stream_ai_response(session_id, question, messages):
+async def stream_ai_response(username, session_id, question, messages):
     request_messages = messages[-6:] + [
         {"role": "user", "content": question}
     ]
@@ -64,7 +64,7 @@ async def stream_ai_response(session_id, question, messages):
         raise
 
     answer = "".join(chunks)
-    save_exchange(session_id, question, answer)
+    save_exchange(username, session_id, question, answer)
 
 def get_current_user(token: str = Depends(oauth2_scheme)):
     username = decode_access_token(token)
@@ -149,7 +149,7 @@ def receive_message(data: UserMessage):
 @app.post("/ask")
 async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_user)):
     # 1. 데이터베이스에서 이전 대화 불러오기
-    messages = get_messages(data.session_id)
+    messages = get_messages(user["username"], data.session_id)
 
     try:
         # 2. AI에게 질문 전달
@@ -163,15 +163,15 @@ async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_user)):
         )
 
     # 3. 성공한 경우에만 질문과 답변 저장
-    save_exchange(data.session_id, data.question, answer)
+    save_exchange(user["username"], data.session_id, data.question, answer)
     logger.info("대화 저장 완료 session_id = %s", data.session_id)
 
     return {"answer": answer}
 
 @app.post("/ask-stream")
-async def ask_stream(data: ChatRequest):
-    messages = get_messages(data.session_id)
-    gen = stream_ai_response(data.session_id, data.question, messages)
+async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_user)):
+    messages = get_messages(user["username"], data.session_id)
+    gen = stream_ai_response(user["username"], data.session_id, data.question, messages)
 
     try:
         first = await anext(gen)
@@ -194,8 +194,8 @@ async def ask_stream(data: ChatRequest):
     return StreamingResponse(stream_with_first(), media_type = "text/plain")        
     
 @app.post("/ask-doc")
-def ask_doc(data: ChatRequest):
-    history = get_messages(data.session_id)
+def ask_doc(data: ChatRequest, user: dict = Depends(get_current_user)):
+    history = get_messages(user["username"], data.session_id)
     try:
         result = answer_with_rag(data.question, collection, history)
     
@@ -205,12 +205,12 @@ def ask_doc(data: ChatRequest):
             status_code = 502,
             detail = "문서 질의에 실패했습니다."
         )
-    save_exchange(data.session_id, data.question, result["answer"])
+    save_exchange(user["username"], data.session_id, data.question, result["answer"])
     return {"answer": result["answer"], "sources": result["sources"]}
 
 @app.post("/ask-agent")
-def ask_agent(data: ChatRequest):
-    history = get_messages(data.session_id)
+def ask_agent(data: ChatRequest, user: dict = Depends(get_current_user)):
+    history = get_messages(user["username"], data.session_id)
 
     try:
         answer = answer_with_tools(data.question, history, collection)
@@ -218,11 +218,11 @@ def ask_agent(data: ChatRequest):
         logger.exception("에이전트 요청 실패")
         raise HTTPException(status_code = 502, detail = "AI 서비스 요청에 실패했습니다.")
     
-    save_exchange(data.session_id, data.question, answer)
+    save_exchange(user["username"], data.session_id, data.question, answer)
     return {"answer": answer}
 
 @app.post("/documents")
-def upload_document(file: UploadFile = File(...)):
+def upload_document(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
     if not file.filename.endswith(".txt"):
         raise HTTPException(status_code = 400, detail = ".txt 파일만 업로드할 수 있습니다.")
     
@@ -250,20 +250,20 @@ def upload_document(file: UploadFile = File(...)):
     return {"source": file.filename, "chunks": count}
 
 @app.delete("/sessions/{session_id}")
-def delete_session(session_id:str):
-    if session_id not in get_sessions():
+def delete_session(session_id: str, user: dict = Depends(get_current_user)):
+    if session_id not in get_sessions(user["username"]):
         raise HTTPException(
             status_code=404,
             detail="세션을 찾을 수 없습니다."
             )
         
-    delete_messages(session_id)
+    delete_messages(user["username"], session_id)
 
     return {"message": "해당 세션 삭제 성공"}
 
 @app.get("/sessions")
-def list_sessions():
-    return {"sessions": get_sessions()}
+def list_sessions(user: dict = Depends(get_current_user)):
+    return {"sessions": get_sessions(user["username"])}
 
 
 

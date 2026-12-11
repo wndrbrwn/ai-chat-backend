@@ -1,6 +1,5 @@
 import os
 
-os.environ.setdefault(
-    "JWT_SECRET",
-    "test-secret-key-for-tests-only"
+os.environ["JWT_SECRET"] = (
+    "test-only-jwt-secret-key-at-least-32-bytes"
 )

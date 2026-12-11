@@ -5,7 +5,7 @@ import database
 import main
 import pytest
 from fastapi.testclient import TestClient
-from database import get_messages
+from database import save_exchange, get_messages
 
 client = TestClient(main.app)
 
@@ -23,6 +23,11 @@ def auth_override():
     yield
     main.app.dependency_overrides.clear()
 
+def get_token(username):
+    client.post("/signup", json = {"username": username, "password": "password123"})
+    res = client.post("/login", data = {"username": username, "password": "password123"})
+    return res.json()["access_token"]
+
 def test_ask_returns_fake_answer(tmp_path, monkeypatch, auth_override):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
@@ -34,7 +39,7 @@ def test_ask_returns_fake_answer(tmp_path, monkeypatch, auth_override):
 
     assert response.status_code == 200
     assert response.json() == {"answer": "fake answer"}
-    assert database.get_messages("a") == [
+    assert database.get_messages("testuser", "a") == [
         {"role": "user", "content": "hi"}, 
         {"role": "assistant", "content": "fake answer"}
         ]
@@ -51,7 +56,7 @@ def test_ask_returns_502_when_ai_fails(tmp_path, monkeypatch, auth_override):
     response = client.post("/ask", json={"session_id": "a", "question": "hi"})
 
     assert response.status_code == 502
-    assert database.get_messages("a") == []
+    assert database.get_messages("testuser", "a") == []
 
 def make_fake_create(texts, fail = False):
     async def fake_create(**kwargs):
@@ -66,7 +71,7 @@ def make_fake_create(texts, fail = False):
         return gen()
     return fake_create
 
-def test_stream_returns_joined_text_and_saves(tmp_path, monkeypatch):
+def test_stream_returns_joined_text_and_saves(tmp_path, monkeypatch, auth_override):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
     monkeypatch.setattr(
@@ -76,12 +81,12 @@ def test_stream_returns_joined_text_and_saves(tmp_path, monkeypatch):
     response = client.post("/ask-stream", json = {"session_id": "b", "question": "hi"})
 
     assert response.text == "안녕"
-    assert database.get_messages("b") == [
+    assert database.get_messages("testuser", "b") == [
          {"role": "user", "content": "hi"}, 
         {"role": "assistant", "content": response.text}
         ]
 
-def test_stream_failure_sends_message_and_does_not_save(tmp_path, monkeypatch):
+def test_stream_failure_sends_message_and_does_not_save(tmp_path, monkeypatch, auth_override):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
     monkeypatch.setattr(
@@ -91,9 +96,9 @@ def test_stream_failure_sends_message_and_does_not_save(tmp_path, monkeypatch):
     response = client.post("/ask-stream", json={"session_id": "c", "question": "hi"})
     
     assert "AI 서비스 요청에 실패했습니다." in response.text
-    assert database.get_messages("c") == []
+    assert database.get_messages("testuser", "c") == []
 
-def test_stream_returns_502_when_fails_before_first_chunk(tmp_path, monkeypatch):
+def test_stream_returns_502_when_fails_before_first_chunk(tmp_path, monkeypatch, auth_override):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
     database.init_database()
 
@@ -105,9 +110,9 @@ def test_stream_returns_502_when_fails_before_first_chunk(tmp_path, monkeypatch)
     response = client.post("/ask-stream", json = {"session_id": "c", "question": "hi"})
 
     assert response.status_code == 502
-    assert database.get_messages("c") == []
+    assert database.get_messages("testuser", "c") == []
 
-def test_ask_doc_returns_fake_answer(monkeypatch):
+def test_ask_doc_returns_fake_answer(monkeypatch, auth_override):
     def fake_answer_with_rag(question, collection, history):
         return {"answer": "fake answer",
                 "sources": []}
@@ -120,7 +125,7 @@ def test_ask_doc_returns_fake_answer(monkeypatch):
     assert response.json() == {"answer": "fake answer",
                                "sources": []}
 
-def test_ask_doc_returns_502_when_rag_fails(monkeypatch):
+def test_ask_doc_returns_502_when_rag_fails(monkeypatch, auth_override):
     def fake_answer_with_rag(question, collection, history):
         raise Exception("RAG 실패")
 
@@ -131,7 +136,7 @@ def test_ask_doc_returns_502_when_rag_fails(monkeypatch):
     assert response.status_code == 502
     assert response.json()["detail"] == "문서 질의에 실패했습니다."
 
-def test_ask_doc_save_exchange_success(monkeypatch, temp_db):
+def test_ask_doc_save_exchange_success(monkeypatch, temp_db, auth_override):
     monkeypatch.setattr(main, "answer_with_rag", lambda question, collection, history: 
         {
         "answer": "hello",
@@ -141,13 +146,13 @@ def test_ask_doc_save_exchange_success(monkeypatch, temp_db):
 
     response = client.post("/ask-doc", json = {"session_id": "a", "question": "테스트 질문"})
     
-    saved = get_messages("a")
+    saved = get_messages("testuser", "a")
 
     assert response.status_code == 200
     assert response.json() == {"answer": "hello", "sources": "a"}
     assert [m["role"] for m in saved] == ["user", "assistant"]
 
-def test_upload_document_success(monkeypatch):
+def test_upload_document_success(monkeypatch, auth_override):
     monkeypatch.setattr("main.index_document", lambda source, text, collection: 3)
 
     response = client.post(
@@ -158,7 +163,7 @@ def test_upload_document_success(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {"source": "a.txt", "chunks": 3}
 
-def test_upload_document_rejects_non_txt():
+def test_upload_document_rejects_non_txt(auth_override):
     response = client.post(
         "/documents",
         files = {"file": ("b.pdf", b"dummy", "application/pdf")},
@@ -166,7 +171,7 @@ def test_upload_document_rejects_non_txt():
 
     assert response.status_code == 400
 
-def test_upload_document_payload_too_large():
+def test_upload_document_payload_too_large(auth_override):
     response = client.post(
         "/documents",
         files = {"file": ("b.txt", b"a" * (1 * 1024 * 1024 + 1), "text/plain")},
@@ -174,17 +179,17 @@ def test_upload_document_payload_too_large():
 
     assert response.status_code == 413
 
-def test_ask_agent_success_and_saves(monkeypatch, temp_db):
+def test_ask_agent_success_and_saves(monkeypatch, temp_db, auth_override):
     monkeypatch.setattr(main, "answer_with_tools", lambda q, h, c: "fake answer")
 
     response = client.post("/ask-agent", json = {"session_id": "d", "question": "hi"})
 
     assert response.status_code == 200
     assert response.json() == {"answer": "fake answer"}
-    assert len(database.get_messages("d")) == 2
+    assert len(database.get_messages("testuser", "d")) == 2
 
 
-def test_ask_agent_failure_returns_502(monkeypatch, temp_db):
+def test_ask_agent_failure_returns_502(monkeypatch, temp_db, auth_override):
     def fake(q, h, c):
         raise Exception("fail")
     monkeypatch.setattr(main, "answer_with_tools", fake)
@@ -192,7 +197,7 @@ def test_ask_agent_failure_returns_502(monkeypatch, temp_db):
     response = client.post("/ask-agent", json = {"session_id": "e", "question": "hi"})
 
     assert response.status_code == 502
-    assert database.get_messages("e") == []
+    assert database.get_messages("testuser", "e") == []
 
 def test_signup_success(temp_db):
     response = client.post("/signup", json = {"username": "userA", "password": "password123"})
@@ -281,3 +286,12 @@ def test_ask_with_real_token(monkeypatch, temp_db):
     )
 
     assert response.status_code == 200
+
+def test_other_user_cannot_delete_session():
+    token_b = get_token("user_b")
+    save_exchange("user_a", "s1", "질문", "답변")
+
+    res = client.delete("/sessions/s1", headers = {"Authorization": f"Bearer {token_b}"})
+
+    assert res.status_code == 404
+    assert len(get_messages("user_a", "s1")) == 2
