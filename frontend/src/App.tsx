@@ -1,25 +1,41 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
 
+type UIMsg = api.Message & { sources?: api.Source[] };
+type Doc = { source: string; chunks: number };
+
+const docsKey = () => `docs:${api.getUser()}`;
+const loadDocs = (): Doc[] => {
+  try {
+    return JSON.parse(localStorage.getItem(docsKey()) ?? "[]");
+  } catch {
+    return [];
+  }
+};
+
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(api.hasToken());
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [sessions, setSessions] = useState<string[]>([]);
   const [sessionId, setSessionId] = useState<string>(crypto.randomUUID());
-  const [messages, setMessages] = useState<api.Message[]>([]);
+  const [messages, setMessages] = useState<UIMsg[]>([]);
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<"chat" | "doc">("chat");
   const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
-  const [uploadStatus, setUploadStatus] = useState("");
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   function logout() {
     api.clearToken();
     setLoggedIn(false);
     setSessions([]);
     setMessages([]);
+    setDocs([]);
     setSessionId(crypto.randomUUID());
   }
 
@@ -43,7 +59,10 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (loggedIn) refreshSessions();
+    if (loggedIn) {
+      refreshSessions();
+      setDocs(loadDocs());
+    }
   }, [loggedIn]);
 
   useEffect(() => {
@@ -76,6 +95,7 @@ export default function App() {
   async function openSession(id: string) {
     setError("");
     setSessionId(id);
+    setMenuOpen(false);
     try {
       setMessages(await api.getMessages(id));
     } catch (e) {
@@ -87,6 +107,7 @@ export default function App() {
     setSessionId(crypto.randomUUID());
     setMessages([]);
     setError("");
+    setMenuOpen(false);
   }
 
   async function removeSession(id: string) {
@@ -99,31 +120,34 @@ export default function App() {
     }
   }
 
-  function appendToLast(text: string) {
-    setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      return [...prev.slice(0, -1), { ...last, content: last.content + text }];
-    });
-  }
-
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const input = e.target;
-    const file = input.files?.[0];
+    const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-
-    setUploadStatus("업로드 중...");
+    setError("");
+    setUploading(true);
     try {
       const r = await api.uploadDocument(file);
-      setUploadStatus(`${r.source}: ${r.chunks}개 청크 색인 완료`);
+      const next = [r, ...docs.filter((d) => d.source !== r.source)];
+      setDocs(next);
+      localStorage.setItem(docsKey(), JSON.stringify(next));
+      setMode("doc");
     } catch (err) {
-      if (err instanceof api.UnauthorizedError) {
-        handleError(err);
-        return;
-      }
-      setUploadStatus(err instanceof Error ? err.message : "업로드 실패");
+      handleError(err);
     } finally {
-      input.value = "";
+      setUploading(false);
     }
+  }
+
+  function patchLast(patch: Partial<UIMsg>, append = false) {
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      const content =
+        append && patch.content !== undefined
+          ? last.content + patch.content
+          : patch.content ?? last.content;
+      return [...prev.slice(0, -1), { ...last, ...patch, content }];
+    });
   }
 
   async function send() {
@@ -141,18 +165,22 @@ export default function App() {
 
     try {
       if (mode === "chat") {
-        await api.askStream(sessionId, question, appendToLast);
+        await api.askStream(sessionId, question, (t) =>
+          patchLast({ content: t }, true)
+        );
       } else {
         const r = await api.askDoc(sessionId, question);
-        const src = r.sources.length
-          ? "\n\n출처: " +
-            r.sources.map((s) => `${s.source}#${s.chunk}`).join(", ")
-          : "";
-        appendToLast(r.answer + src);
+        const seen = new Set<string>();
+        const sources = r.sources.filter((s) => {
+          const k = `${s.source}#${s.chunk}`;
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        patchLast({ content: r.answer, sources });
       }
       await refreshSessions();
     } catch (e) {
-      // 응답이 비어 있는 말풍선은 제거
       setMessages((prev) =>
         prev[prev.length - 1]?.content === "" ? prev.slice(0, -1) : prev
       );
@@ -165,15 +193,16 @@ export default function App() {
   if (!loggedIn) {
     return (
       <div className="login">
-        <h1>AI Chat</h1>
+        <h1 className="logo">AI CHAT</h1>
+        <p className="muted">로그인하거나 새 계정을 만드세요</p>
         <input
-          placeholder="아이디"
+          placeholder="아이디 (3자 이상)"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
         />
         <input
           type="password"
-          placeholder="비밀번호"
+          placeholder="비밀번호 (8자 이상)"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleLogin()}
@@ -191,18 +220,38 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside>
+      <button className="menu-btn" onClick={() => setMenuOpen((v) => !v)}>
+        ≡
+      </button>
+
+      <aside className={menuOpen ? "open" : ""}>
+        <div className="logo small">AI CHAT</div>
         <button onClick={newChat}>+ 새 대화</button>
-        <ul>
+
+        <div className="section">대화</div>
+        <ul className="sessions">
           {sessions.map((id) => (
             <li key={id} className={id === sessionId ? "active" : ""}>
-              <span onClick={() => openSession(id)}>{id.slice(0, 8)}</span>
+              <span onClick={() => openSession(id)}>대화 {id.slice(0, 6)}</span>
               <button className="icon" onClick={() => removeSession(id)}>
                 ×
               </button>
             </li>
           ))}
         </ul>
+
+        <div className="section">문서 (이 브라우저에서 업로드)</div>
+        <ul className="docs">
+          {docs.length === 0 && <li className="muted">없음</li>}
+          {docs.map((d) => (
+            <li key={d.source}>
+              <span title={d.source}>{d.source}</span>
+              <em>{d.chunks}</em>
+            </li>
+          ))}
+        </ul>
+
+        <div className="who">{api.getUser()}</div>
         <button className="secondary" onClick={logout}>
           로그아웃
         </button>
@@ -210,28 +259,66 @@ export default function App() {
 
       <main>
         <div className="messages">
+          {messages.length === 0 && (
+            <div className="hero">
+              <div className="logo">■</div>
+              <h2>무슨 얘기 있으신가요?</h2>
+              <p className="muted">
+                {mode === "doc"
+                  ? "업로드한 문서에서 답을 찾아드려요"
+                  : "일반 대화 모드"}
+              </p>
+            </div>
+          )}
           {messages.map((m, i) => (
             <div key={i} className={`msg ${m.role}`}>
               {m.content}
+              {m.sources && m.sources.length > 0 && (
+                <div className="sources">
+                  {m.sources.map((s) => (
+                    <span key={`${s.source}#${s.chunk}`} className="chip">
+                      {s.source} #{s.chunk}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
           <div ref={bottomRef} />
         </div>
+
         {error && <p className="error">{error}</p>}
-        {mode === "doc" && (
-          <div className="upload">
-            <input type="file" accept=".txt" onChange={handleUpload} />
-            {uploadStatus && <p>{uploadStatus}</p>}
-          </div>
-        )}
+
         <div className="composer">
-          <select
-            value={mode}
-            onChange={(e) => setMode(e.target.value as "chat" | "doc")}
+          <div className="modes">
+            <button
+              className={mode === "chat" ? "tab on" : "tab"}
+              onClick={() => setMode("chat")}
+            >
+              일반
+            </button>
+            <button
+              className={mode === "doc" ? "tab on" : "tab"}
+              onClick={() => setMode("doc")}
+            >
+              문서
+            </button>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".txt"
+            hidden
+            onChange={handleUpload}
+          />
+          <button
+            className="secondary"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            title="TXT 업로드 (최대 1MB)"
           >
-            <option value="chat">일반 대화</option>
-            <option value="doc">문서 질의</option>
-          </select>
+            {uploading ? "…" : "+ TXT"}
+          </button>
           <input
             placeholder="메시지를 입력하세요"
             value={input}

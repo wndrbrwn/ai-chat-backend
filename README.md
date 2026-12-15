@@ -19,7 +19,7 @@ FastAPI 기반 LLM 챗 서비스. 일반 대화(스트리밍)와 업로드 문�
 
 - Backend: Python, FastAPI, SQLite, ChromaDB, OpenAI SDK(OpenRouter), Pytest
 - Frontend: React, TypeScript, Vite
-- 임베딩: openai/text-embedding-3-small
+- 임베딩: Text-embedding-3-small
 
 ## 구조
 

@@ -6,7 +6,11 @@ export type Source = { source: string; chunk: number };
 export class UnauthorizedError extends Error {}
 
 export const hasToken = () => localStorage.getItem("token") !== null;
-export const clearToken = () => localStorage.removeItem("token");
+export const clearToken = () => {
+  localStorage.removeItem("token");
+  localStorage.removeItem("user");
+};
+export const getUser = () => localStorage.getItem("user") ?? "";
 
 function authHeaders(): Record<string, string> {
   const token = localStorage.getItem("token");
@@ -47,6 +51,7 @@ export async function login(username: string, password: string) {
   if (!res.ok) await fail(res, "로그인에 실패했습니다.");
   const data = await res.json();
   localStorage.setItem("token", data.access_token);
+  localStorage.setItem("user", username);
 }
 
 export async function listSessions(): Promise<string[]> {
@@ -112,8 +117,7 @@ export async function uploadDocument(
   file: File
 ): Promise<{ source: string; chunks: number }> {
   const form = new FormData();
-  form.append("file", file);
-
+  form.append("file", file); // Content-Type은 직접 지정하지 않음
   const res = await fetch(`${BASE}/documents`, {
     method: "POST",
     headers: authHeaders(),
