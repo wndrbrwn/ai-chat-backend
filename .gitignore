@@ -8,3 +8,4 @@ __pycache__/
 chat_history.json
 chroma_db/
 .DS_Store
+node_modules/
