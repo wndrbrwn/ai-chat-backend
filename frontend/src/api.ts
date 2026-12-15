@@ -107,3 +107,18 @@ export async function askDoc(
   if (!res.ok) await fail(res, "문서 질의에 실패했습니다.");
   return res.json();
 }
+
+export async function uploadDocument(
+  file: File
+): Promise<{ source: string; chunks: number }> {
+  const form = new FormData();
+  form.append("file", file);
+
+  const res = await fetch(`${BASE}/documents`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: form,
+  });
+  if (!res.ok) await fail(res, "문서 업로드에 실패했습니다.");
+  return res.json();
+}

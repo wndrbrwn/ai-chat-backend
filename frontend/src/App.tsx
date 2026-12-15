@@ -12,6 +12,7 @@ export default function App() {
   const [mode, setMode] = useState<"chat" | "doc">("chat");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [uploadStatus, setUploadStatus] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
 
   function logout() {
@@ -103,6 +104,26 @@ export default function App() {
       const last = prev[prev.length - 1];
       return [...prev.slice(0, -1), { ...last, content: last.content + text }];
     });
+  }
+
+  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    setUploadStatus("업로드 중...");
+    try {
+      const r = await api.uploadDocument(file);
+      setUploadStatus(`${r.source}: ${r.chunks}개 청크 색인 완료`);
+    } catch (err) {
+      if (err instanceof api.UnauthorizedError) {
+        handleError(err);
+        return;
+      }
+      setUploadStatus(err instanceof Error ? err.message : "업로드 실패");
+    } finally {
+      input.value = "";
+    }
   }
 
   async function send() {
@@ -197,6 +218,12 @@ export default function App() {
           <div ref={bottomRef} />
         </div>
         {error && <p className="error">{error}</p>}
+        {mode === "doc" && (
+          <div className="upload">
+            <input type="file" accept=".txt" onChange={handleUpload} />
+            {uploadStatus && <p>{uploadStatus}</p>}
+          </div>
+        )}
         <div className="composer">
           <select
             value={mode}
