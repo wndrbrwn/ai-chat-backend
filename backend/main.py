@@ -92,10 +92,15 @@ async def lifespan(app):
         logger.exception("기본 문서 준비 실패")
     yield
 
+def get_allowed_origins():
+    """ALLOWED_ORIGINS: 쉼표로 구분한 프론트 주소 목록."""
+    origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+    return [origin.strip().rstrip("/") for origin in origins if origin.strip()]
+
 app = FastAPI(lifespan = lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=get_allowed_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )

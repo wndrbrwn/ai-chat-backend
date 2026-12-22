@@ -1,4 +1,6 @@
-const BASE = "http://localhost:8000";
+const BASE = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
 
 export type Message = { role: "user" | "assistant"; content: string };
 export type Source = { source: string; chunk: number };

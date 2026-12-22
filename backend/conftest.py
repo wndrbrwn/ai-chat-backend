@@ -8,3 +8,4 @@ os.environ["JWT_SECRET"] = (
 )
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["CHROMA_MODE"] = "memory"
+os.environ["ALLOWED_ORIGINS"] = "http://localhost:5173"

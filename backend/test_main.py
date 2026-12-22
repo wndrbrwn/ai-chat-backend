@@ -199,6 +199,23 @@ def test_ask_agent_failure_returns_502(monkeypatch, temp_db, auth_override):
     assert response.status_code == 502
     assert database.get_messages("testuser", "e") == []
 
+def test_allowed_origins_from_env(monkeypatch):
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://a.vercel.app/, http://localhost:5173")
+
+    assert main.get_allowed_origins() == ["https://a.vercel.app", "http://localhost:5173"]
+
+def test_allowed_origins_default(monkeypatch):
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising = False)
+
+    assert main.get_allowed_origins() == ["http://localhost:5173"]
+
+def test_cors_rejects_unknown_origin():
+    allowed = client.get("/", headers = {"Origin": "http://localhost:5173"})
+    unknown = client.get("/", headers = {"Origin": "https://evil.example"})
+
+    assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "access-control-allow-origin" not in unknown.headers
+
 def test_signup_success(temp_db):
     response = client.post("/signup", json = {"username": "userA", "password": "password123"})
 
