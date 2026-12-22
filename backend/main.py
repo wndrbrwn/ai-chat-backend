@@ -23,7 +23,7 @@ from rag import MAX_TOOL_ROUNDS, answer_with_rag, answer_with_tools, collection,
 from seed import BASE_USER, ensure_base_documents
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
-from auth import hash_password, verify_password, create_access_token, decode_access_token, is_guest, new_guest_name
+from auth import hash_password, verify_password, create_access_token, decode_access_token, is_guest, is_password_too_long, new_guest_name
 from fastapi.middleware.cors import CORSMiddleware
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
@@ -162,6 +162,8 @@ class SignupRequest(BaseModel):
 def signup(data: SignupRequest):
     if data.username == BASE_USER or is_guest(data.username):
         raise HTTPException(status_code = 409, detail = "사용할 수 없는 아이디입니다.")
+    if is_password_too_long(data.password):
+        raise HTTPException(status_code = 400, detail = "비밀번호가 너무 깁니다. 영문 72자, 한글 24자 이내로 입력해 주세요.")
     try:
         create_user(data.username, hash_password(data.password))
     except sqlite3.IntegrityError:

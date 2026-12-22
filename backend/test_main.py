@@ -336,3 +336,21 @@ def test_list_messages_returns_only_own(temp_db, auth_override):
 def test_upload_document_without_token_returns_401():
     response = client.post("/documents", files = {"file": ("a.txt", b"hi", "text/plain")})
     assert response.status_code == 401
+
+def test_signup_rejects_password_over_bcrypt_limit():
+    response = client.post("/signup", json = {"username": "userA", "password": "가" * 25})
+
+    assert response.status_code == 400
+    assert "비밀번호가 너무 깁니다" in response.json()["detail"]
+    assert database.get_user("userA") is None
+
+def test_longest_allowed_password_can_log_in():
+    password = "가" * 24
+    client.post("/signup", json = {"username": "userA", "password": password})
+
+    assert client.post("/login", data = {"username": "userA", "password": password}).status_code == 200
+
+def test_login_with_too_long_password_returns_401():
+    client.post("/signup", json = {"username": "userA", "password": "a" * 72})
+
+    assert client.post("/login", data = {"username": "userA", "password": "a" * 73}).status_code == 401
