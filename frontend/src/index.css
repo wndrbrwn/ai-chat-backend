@@ -584,18 +584,66 @@ main.empty {
   border-bottom: 1px solid var(--line);
 }
 .sources {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.sources h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.sources ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sources details {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.sources summary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
   font-size: 13px;
+  cursor: pointer;
+  list-style: none;
 }
-.chip {
-  padding: 2px 8px;
-  line-height: 1.6;
-  color: var(--on-mark);
-  background: var(--mark);
-  border-radius: 4px;
+.sources summary::-webkit-details-marker {
+  display: none;
+}
+.sources summary:hover {
+  background: var(--hover);
+}
+.sources summary span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sources summary small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.sources details[open] summary small {
+  color: var(--text);
+}
+.sources blockquote {
+  max-height: 260px;
+  margin: 0;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .thinking {
   display: grid;

@@ -87,3 +87,13 @@ def test_forged_guest_token_is_rejected():
     forged = jwt.encode({"sub": "guest:x"}, "another-secret-key-that-is-32-bytes-long", algorithm = "HS256")
 
     assert client.get("/sessions", headers = bearer(forged)).status_code == 401
+
+def test_sources_include_text_and_survive_reopening(docs):
+    headers = guest_headers()
+    expected = [{"source": "base.txt", "chunk": 0, "text": "base.txt"}]
+
+    res = client.post("/ask-doc", json = {"session_id": "s", "question": "질문"}, headers = headers)
+    reopened = client.get("/sessions/s/messages", headers = headers).json()["messages"]
+
+    assert res.json()["sources"] == expected
+    assert reopened[1]["sources"] == expected

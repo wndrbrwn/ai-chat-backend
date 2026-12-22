@@ -5,8 +5,12 @@ import * as api from "./api";
 import Icon from "./Icon";
 import Login from "./Login";
 import Logo from "./Logo";
+import Sources from "./Sources";
 
-type UIMsg = api.Message & { sources?: api.Source[] };
+type UIMsg = api.Message;
+// 백엔드가 답을 찾지 못했을 때의 문구. 이때는 근거를 보여주지 않는다
+const NOT_FOUND = "문서에서 찾을 수 없습니다";
+
 type Doc = { source: string; chunks: number };
 
 const docsKey = () => `docs:${api.getUser()}`;
@@ -196,14 +200,7 @@ export default function App() {
         );
       } else {
         const r = await api.askDoc(sessionId, question);
-        const seen = new Set<string>();
-        const sources = r.sources.filter((s) => {
-          const k = `${s.source}#${s.chunk}`;
-          if (seen.has(k)) return false;
-          seen.add(k);
-          return true;
-        });
-        patchLast({ content: r.answer, sources });
+        patchLast({ content: r.answer, sources: r.sources });
       }
       await refreshSessions();
     } catch (e) {
@@ -385,15 +382,8 @@ export default function App() {
                       {m.content}
                     </Markdown>
                   )}
-                  {m.sources && m.sources.length > 0 && (
-                    <div className="sources">
-                      <strong>근거</strong>
-                      {m.sources.map((s) => (
-                        <span key={`${s.source}#${s.chunk}`} className="chip">
-                          {s.source} <b>#{s.chunk}</b>
-                        </span>
-                      ))}
-                    </div>
+                  {m.sources && !m.content.startsWith(NOT_FOUND) && (
+                    <Sources items={m.sources} />
                   )}
                 </div>
               ))}

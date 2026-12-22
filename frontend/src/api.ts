@@ -1,7 +1,11 @@
 import { request } from "./server";
 
-export type Message = { role: "user" | "assistant"; content: string };
-export type Source = { source: string; chunk: number };
+export type Source = { source: string; chunk: number; text: string };
+export type Message = {
+  role: "user" | "assistant";
+  content: string;
+  sources?: Source[];
+};
 
 export class UnauthorizedError extends Error {}
 

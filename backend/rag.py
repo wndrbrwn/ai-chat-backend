@@ -66,7 +66,6 @@ def answer_with_rag(question, collection, history, username):
     if not pairs:
         return {"answer": "문서에서 찾을 수 없습니다", "sources": []}
     chunks = [c for c, m in pairs]
-    metadatas = [m for c, m in pairs]
 
     context = "\n\n".join(chunks)
 
@@ -86,7 +85,9 @@ def answer_with_rag(question, collection, history, username):
 
     return {
         "answer": response.choices[0].message.content,
-        "sources": metadatas
+        "sources": [
+            {"source": m["source"], "chunk": m["chunk"], "text": c} for c, m in pairs
+        ]
         }
 
 def answer_with_tools(question, history, collection, username):

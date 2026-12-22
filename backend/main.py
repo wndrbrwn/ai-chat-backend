@@ -8,6 +8,7 @@ load_dotenv()
 from database import (
     init_database,
     get_messages,
+    get_messages_with_sources,
     get_sessions,
     delete_messages,
     save_exchange,
@@ -271,7 +272,7 @@ def ask_doc(request: Request, data: ChatRequest, user: dict = Depends(get_curren
             status_code = 502,
             detail = "문서 질의에 실패했습니다."
         )
-    save_exchange(user["username"], data.session_id, data.question, result["answer"])
+    save_exchange(user["username"], data.session_id, data.question, result["answer"], result["sources"])
     return {"answer": result["answer"], "sources": result["sources"]}
 
 @app.post("/ask-agent")
@@ -336,7 +337,7 @@ def list_sessions(user: dict = Depends(get_current_user)):
 
 @app.get("/sessions/{session_id}/messages")
 def list_messages(session_id: str, user: dict = Depends(get_current_user)):
-    return {"messages": get_messages(user["username"], session_id)}
+    return {"messages": get_messages_with_sources(user["username"], session_id)}
 
 
 
