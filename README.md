@@ -2,13 +2,17 @@
 
 FastAPI 기반 LLM 챗 서비스. 일반 대화(스트리밍)와 업로드 문서 기반 질의응답(RAG)을 지원하고, 사용자별로 대화와 문서를 분리합니다.
 
-![login](docs/login.png)
-![chat](docs/chat.png)
-![doc-qa](docs/doc-qa.png)
+문서에 질문하면 답변 아래에서 근거가 된 원문을 바로 확인할 수 있습니다.
+
+![문서 질의: 답변과 펼친 근거 문서](docs/doc-qa.png)
+
+| 로그인과 게스트 체험 | 일반 대화 |
+| --- | --- |
+| ![로그인 화면](docs/login.png) | ![일반 대화 화면](docs/chat.png) |
 
 ## 주요 기능
 
-- 회원가입 / 로그인 (bcrypt 해시, JWT 인증), 주요 기능 API는 JWT 인증 필요 (회원가입·로그인 제외)
+- 회원가입 / 로그인 (bcrypt 해시, JWT 인증), 주요 기능 API는 JWT 인증 필요 (회원가입·로그인·게스트 입장 제외)
 - 일반 대화: OpenRouter LLM, 스트리밍 응답, 세션별 대화 저장·조회·삭제
 - 문서 질의(RAG): .txt 업로드 → 청킹(600자/120자 겹침) → 임베딩 → ChromaDB 저장 → 상위 5개 청크 검색 → 답변 + 출처 표시
 - 검색 품질 보정: 후속 질문을 독립 질문으로 재작성, 거리 임계값(1.5) 초과 시 "문서에서 찾을 수 없습니다" 반환
@@ -16,6 +20,7 @@ FastAPI 기반 LLM 챗 서비스. 일반 대화(스트리밍)와 업로드 문�
 - 게스트 체험: 가입 없이 기본 문서(`openrouter_*.txt`)만 검색, 업로드와 일반 대화는 차단
 - 호출 제한: 사용자별·IP별·전체 하루 AI 호출 한도, 초과 시 429와 안내 문구
 - 근거 패널: 답변에 쓰인 문서 조각의 원문을 펼쳐 확인, 대화를 다시 열어도 유지
+- 서버 깨우기 안내: 무료 서버가 잠들어 있으면 상태를 확인하며 "서버 깨우는 중" 표시
 - Tool Calling 기반 `/ask-agent` (실험적)
 
 ## 기술 스택
@@ -112,6 +117,20 @@ docker compose up --build
 cd backend && python export_seed.py <업로드한 사용자 이름>
 ```
 
+## 배포
+
+프론트엔드는 Vercel, 백엔드는 Render 무료 플랜 기준입니다.
+
+| | Render (백엔드) | Vercel (프론트엔드) |
+| --- | --- | --- |
+| Root Directory | `backend` | `frontend` |
+| 실행 방식 | Docker | Vite |
+| 환경변수 | `OPENROUTER_API_KEY`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `CHROMA_MODE=memory`, `CLIENT_IP_HEADER=CF-Connecting-IP` | `VITE_API_URL` |
+| 상태 확인 | `/health` | - |
+
+- `ALLOWED_ORIGINS`에는 Vercel 주소를, `VITE_API_URL`에는 Render 주소를 넣습니다.
+- 하루 한도 집계는 서버가 재시작하면 초기화되므로 OpenRouter 키에도 사용 한도를 설정합니다.
+
 ## 검색 평가
 
 질문-근거 문장 20개의 골든셋으로 hit rate@k 측정 (정답 근거 문장이 상위 k개 청크에 포함되는지).
@@ -125,7 +144,7 @@ cd backend && python export_seed.py <업로드한 사용자 이름>
 
 - 현재 설정: 600/120, top-5. 선택 이유: @5와 @8에서 가장 높은 적중률(75%)을 기록해 검색 성능과 청크 수의 균형이 좋았음.
 - 거리 임계값 1.5: 문서 내 질문 최대 거리 1.251 / 문서 밖 질문 최소 거리 1.492 (`distances.py`). 문서 밖 질문 중 임계값보다 낮은 값도 있어 완벽하게 구분되지는 않음.
-- 평가 문서: `openrouter_api_quickstart.txt`, `openrouter_faq_billing.txt`, `openrouter_faq_general.txt`, `openrouter_terms.txt`
+- 위 표의 비교 문서: `openrouter_terms.txt` (`eval/compare.py`)
 
 ## 한계
 
