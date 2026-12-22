@@ -5,6 +5,13 @@ export type Source = { source: string; chunk: number };
 
 export class UnauthorizedError extends Error {}
 
+export function errorMessage(e: unknown): string {
+  // fetch는 서버에 연결하지 못하면 TypeError를 던진다
+  if (e instanceof TypeError)
+    return "서버에 연결하지 못했습니다. 백엔드가 실행 중인지 확인해 주세요.";
+  return e instanceof Error ? e.message : "알 수 없는 오류가 발생했습니다.";
+}
+
 export const hasToken = () => localStorage.getItem("token") !== null;
 export const clearToken = () => {
   localStorage.removeItem("token");
