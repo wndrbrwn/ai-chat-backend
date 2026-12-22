@@ -7,3 +7,4 @@ os.environ["JWT_SECRET"] = (
     "test-only-jwt-secret-key-at-least-32-bytes"
 )
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["CHROMA_MODE"] = "memory"

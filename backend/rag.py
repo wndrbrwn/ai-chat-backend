@@ -6,7 +6,17 @@ from embed_demo import embed
 from chunk_demo import chunk_text
 
 MAX_DISTANCE = 1.5
-chroma_client = chromadb.PersistentClient(path = "chroma_db")
+
+def create_chroma_client():
+    """CHROMA_MODE: persistent(기본, 디스크에 저장) 또는 memory(재시작하면 초기화)."""
+    mode = os.getenv("CHROMA_MODE", "persistent")
+    if mode == "persistent":
+        return chromadb.PersistentClient(path = os.getenv("CHROMA_PATH", "chroma_db"))
+    if mode == "memory":
+        return chromadb.EphemeralClient()
+    raise ValueError(f"CHROMA_MODE는 persistent 또는 memory여야 합니다: {mode}")
+
+chroma_client = create_chroma_client()
 collection = chroma_client.get_or_create_collection(name = "docs")
 llm = OpenAI(
     base_url = "https://openrouter.ai/api/v1",
