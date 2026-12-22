@@ -42,3 +42,28 @@ def test_update_message(temp_db):
         {"role": "user", "content": "new"},
         {"role": "assistant", "content": "답변"},
     ]
+
+def test_sources_are_kept_out_of_llm_history(temp_db):
+    sources = [{"source": "a.txt", "chunk": 0, "text": "근거"}]
+    database.save_exchange("alice", "s1", "질문", "답변", sources)
+
+    assert database.get_messages("alice", "s1")[1] == {"role": "assistant", "content": "답변"}
+    assert database.get_messages_with_sources("alice", "s1") == [
+        {"role": "user", "content": "질문"},
+        {"role": "assistant", "content": "답변", "sources": sources},
+    ]
+
+def test_old_database_gains_sources_column_without_losing_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "old.db"))
+    conn = sqlite3.connect(database.DB_PATH)
+    conn.execute("""CREATE TABLE chat_messages (
+        message_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+        username TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL)""")
+    conn.execute("INSERT INTO chat_messages VALUES (1, 's1', 'alice', 'user', '옛 질문')")
+    conn.commit()
+    conn.close()
+
+    database.init_database()
+    database.init_database()
+
+    assert database.get_messages_with_sources("alice", "s1") == [{"role": "user", "content": "옛 질문"}]

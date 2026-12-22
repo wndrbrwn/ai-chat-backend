@@ -7,8 +7,10 @@ client = OpenAI(
     api_key = os.environ["OPENROUTER_API_KEY"],
 )
 
+EMBEDDING_MODEL = "openai/text-embedding-3-small"
+
 def embed(texts):
-    resp = client.embeddings.create(model = "openai/text-embedding-3-small", input=texts)
+    resp = client.embeddings.create(model = EMBEDDING_MODEL, input=texts)
     return [item.embedding for item in resp.data]
 
 def cosine_similarity(a, b):

@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 
@@ -14,9 +15,15 @@ def init_database():
                 session_id TEXT NOT NULL,
                 username TEXT NOT NULL,
                 role TEXT NOT NULL,
-                content TEXT NOT NULL
+                content TEXT NOT NULL,
+                sources TEXT
             )
         """)
+
+        # sources 열이 생기기 전에 만든 DB에는 열만 추가한다
+        columns = [row[1] for row in cursor.execute("PRAGMA table_info(chat_messages)")]
+        if "sources" not in columns:
+            cursor.execute("ALTER TABLE chat_messages ADD COLUMN sources TEXT")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS users (
@@ -26,6 +33,15 @@ def init_database():
             )
         """)
         
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS api_usage (
+                day TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                calls INTEGER NOT NULL,
+                PRIMARY KEY (day, scope)
+            )
+        """)
+
         conn.commit()
 
     finally:
@@ -61,7 +77,7 @@ def get_user(username):
     finally:
         conn.close()
 
-def save_exchange(username, session_id, question, answer):
+def save_exchange(username, session_id, question, answer, sources = None):
     conn = sqlite3.connect(DB_PATH)
 
     try:
@@ -73,10 +89,11 @@ def save_exchange(username, session_id, question, answer):
             (username, session_id, "user", question)
             )
         cursor.execute("""
-            INSERT INTO chat_messages(username, session_id, role, content)
-            VALUES(?, ?, ?, ?)
+            INSERT INTO chat_messages(username, session_id, role, content, sources)
+            VALUES(?, ?, ?, ?, ?)
             """,
-            (username, session_id, "assistant", answer)
+            (username, session_id, "assistant", answer,
+             json.dumps(sources, ensure_ascii = False) if sources else None)
             )
         conn.commit()
     except Exception:
@@ -114,6 +131,28 @@ def get_messages(username, session_id):
     finally:
         conn.close()
     
+
+def get_messages_with_sources(username, session_id):
+    """화면 표시용. LLM에 보내는 기록은 근거가 섞이지 않도록 get_messages를 쓴다."""
+    conn = sqlite3.connect(DB_PATH)
+
+    try:
+        rows = conn.execute("""
+            SELECT role, content, sources
+            FROM chat_messages
+            WHERE session_id = ? AND username = ?
+            ORDER BY message_id
+            """, (session_id, username)).fetchall()
+    finally:
+        conn.close()
+
+    messages = []
+    for role, content, sources in rows:
+        message = {"role": role, "content": content}
+        if sources:
+            message["sources"] = json.loads(sources)
+        messages.append(message)
+    return messages
 
 def delete_messages(username, session_id):
     conn = sqlite3.connect(DB_PATH)

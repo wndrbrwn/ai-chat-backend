@@ -199,6 +199,29 @@ def test_ask_agent_failure_returns_502(monkeypatch, temp_db, auth_override):
     assert response.status_code == 502
     assert database.get_messages("testuser", "e") == []
 
+def test_allowed_origins_from_env(monkeypatch):
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://a.vercel.app/, http://localhost:5173")
+
+    assert main.get_allowed_origins() == ["https://a.vercel.app", "http://localhost:5173"]
+
+def test_allowed_origins_default(monkeypatch):
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising = False)
+
+    assert main.get_allowed_origins() == ["http://localhost:5173"]
+
+def test_cors_rejects_unknown_origin():
+    allowed = client.get("/", headers = {"Origin": "http://localhost:5173"})
+    unknown = client.get("/", headers = {"Origin": "https://evil.example"})
+
+    assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "access-control-allow-origin" not in unknown.headers
+
+def test_health_needs_no_login():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
 def test_signup_success(temp_db):
     response = client.post("/signup", json = {"username": "userA", "password": "password123"})
 
@@ -313,3 +336,21 @@ def test_list_messages_returns_only_own(temp_db, auth_override):
 def test_upload_document_without_token_returns_401():
     response = client.post("/documents", files = {"file": ("a.txt", b"hi", "text/plain")})
     assert response.status_code == 401
+
+def test_signup_rejects_password_over_bcrypt_limit():
+    response = client.post("/signup", json = {"username": "userA", "password": "가" * 25})
+
+    assert response.status_code == 400
+    assert "비밀번호가 너무 깁니다" in response.json()["detail"]
+    assert database.get_user("userA") is None
+
+def test_longest_allowed_password_can_log_in():
+    password = "가" * 24
+    client.post("/signup", json = {"username": "userA", "password": password})
+
+    assert client.post("/login", data = {"username": "userA", "password": password}).status_code == 200
+
+def test_login_with_too_long_password_returns_401():
+    client.post("/signup", json = {"username": "userA", "password": "a" * 72})
+
+    assert client.post("/login", data = {"username": "userA", "password": "a" * 73}).status_code == 401

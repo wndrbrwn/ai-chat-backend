@@ -6,7 +6,20 @@ from embed_demo import embed
 from chunk_demo import chunk_text
 
 MAX_DISTANCE = 1.5
-chroma_client = chromadb.PersistentClient(path = "chroma_db")
+MAX_TOOL_ROUNDS = 3
+CHUNK_SIZE = 600
+CHUNK_OVERLAP = 120
+
+def create_chroma_client():
+    """CHROMA_MODE: persistent(기본, 디스크에 저장) 또는 memory(재시작하면 초기화)."""
+    mode = os.getenv("CHROMA_MODE", "persistent")
+    if mode == "persistent":
+        return chromadb.PersistentClient(path = os.getenv("CHROMA_PATH", "chroma_db"))
+    if mode == "memory":
+        return chromadb.EphemeralClient()
+    raise ValueError(f"CHROMA_MODE는 persistent 또는 memory여야 합니다: {mode}")
+
+chroma_client = create_chroma_client()
 collection = chroma_client.get_or_create_collection(name = "docs")
 llm = OpenAI(
     base_url = "https://openrouter.ai/api/v1",
@@ -35,7 +48,7 @@ def search_docs(query, collection, username):
 
 def index_document(source, text, collection, username):
     collection.delete(where = {"$and": [{"source": source}, {"username": username}]})
-    chunks = chunk_text(text, 600, 120)
+    chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
     ids = [f"{username} - {source} - {i}" for i in range(len(chunks))]
     metadatas = [{"source": source, "chunk": i, "username": username} for i in range(len(chunks))]
     collection.upsert(ids = ids, documents = chunks, embeddings = embed(chunks), metadatas = metadatas)
@@ -53,7 +66,6 @@ def answer_with_rag(question, collection, history, username):
     if not pairs:
         return {"answer": "문서에서 찾을 수 없습니다", "sources": []}
     chunks = [c for c, m in pairs]
-    metadatas = [m for c, m in pairs]
 
     context = "\n\n".join(chunks)
 
@@ -73,7 +85,9 @@ def answer_with_rag(question, collection, history, username):
 
     return {
         "answer": response.choices[0].message.content,
-        "sources": metadatas
+        "sources": [
+            {"source": m["source"], "chunk": m["chunk"], "text": c} for c, m in pairs
+        ]
         }
 
 def answer_with_tools(question, history, collection, username):
@@ -89,7 +103,7 @@ def answer_with_tools(question, history, collection, username):
         }
     ]
 
-    for _ in range(3):
+    for _ in range(MAX_TOOL_ROUNDS):
         response = llm.chat.completions.create(
             model="openrouter/free",
             messages=messages,

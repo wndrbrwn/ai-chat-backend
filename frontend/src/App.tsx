@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import * as api from "./api";
+import Icon from "./Icon";
+import Login from "./Login";
+import Logo from "./Logo";
+import Sources from "./Sources";
 
-type UIMsg = api.Message & { sources?: api.Source[] };
+type UIMsg = api.Message;
+// 백엔드가 답을 찾지 못했을 때의 문구. 이때는 근거를 보여주지 않는다
+const NOT_FOUND = "문서에서 찾을 수 없습니다";
+
 type Doc = { source: string; chunks: number };
 
 const docsKey = () => `docs:${api.getUser()}`;
@@ -13,29 +22,49 @@ const loadDocs = (): Doc[] => {
   }
 };
 
+// 백엔드는 세션 제목을 주지 않으므로 첫 질문을 이 브라우저에 기억해 둔다
+type Titles = Record<string, string>;
+const titlesKey = () => `titles:${api.getUser()}`;
+const loadTitles = (): Titles => {
+  try {
+    return JSON.parse(localStorage.getItem(titlesKey()) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(api.hasToken());
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
   const [sessions, setSessions] = useState<string[]>([]);
   const [sessionId, setSessionId] = useState<string>(crypto.randomUUID());
   const [messages, setMessages] = useState<UIMsg[]>([]);
   const [input, setInput] = useState("");
-  const [mode, setMode] = useState<"chat" | "doc">("chat");
+  const [mode, setMode] = useState<"chat" | "doc">(
+    api.isGuest() ? "doc" : "chat"
+  );
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [titles, setTitles] = useState<Titles>({});
   const [menuOpen, setMenuOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   function logout() {
+    if (api.isGuest()) {
+      // 게스트는 매번 새 계정이므로 이 브라우저에 남긴 기록도 지운다
+      localStorage.removeItem(docsKey());
+      localStorage.removeItem(titlesKey());
+    }
     api.clearToken();
     setLoggedIn(false);
     setSessions([]);
     setMessages([]);
     setDocs([]);
+    setTitles({});
+    setMenuOpen(false);
     setSessionId(crypto.randomUUID());
   }
 
@@ -45,9 +74,17 @@ export default function App() {
       setError("로그인이 만료되었습니다. 다시 로그인해 주세요.");
       return;
     }
-    setError(
-      e instanceof Error ? e.message : "알 수 없는 오류가 발생했습니다."
-    );
+    setError(api.errorMessage(e));
+  }
+
+  function saveTitles(next: Titles) {
+    setTitles(next);
+    localStorage.setItem(titlesKey(), JSON.stringify(next));
+  }
+
+  function rememberTitle(id: string, question?: string) {
+    if (!question || titles[id]) return;
+    saveTitles({ ...titles, [id]: question.slice(0, 60) });
   }
 
   async function refreshSessions() {
@@ -62,42 +99,30 @@ export default function App() {
     if (loggedIn) {
       refreshSessions();
       setDocs(loadDocs());
+      setTitles(loadTitles());
     }
   }, [loggedIn]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages]);
 
-  async function handleLogin() {
-    setError("");
-    try {
-      await api.login(username, password);
-      setPassword("");
-      setLoggedIn(true);
-    } catch (e) {
-      handleError(e);
-    }
-  }
-
-  async function handleSignup() {
-    setError("");
-    try {
-      await api.signup(username, password);
-      await api.login(username, password);
-      setPassword("");
-      setLoggedIn(true);
-    } catch (e) {
-      handleError(e);
-    }
-  }
+  // 내용에 맞춰 입력창 높이 조절
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [input]);
 
   async function openSession(id: string) {
     setError("");
     setSessionId(id);
     setMenuOpen(false);
     try {
-      setMessages(await api.getMessages(id));
+      const history = await api.getMessages(id);
+      setMessages(history);
+      rememberTitle(id, history.find((m) => m.role === "user")?.content);
     } catch (e) {
       handleError(e);
     }
@@ -113,6 +138,9 @@ export default function App() {
   async function removeSession(id: string) {
     try {
       await api.deleteSession(id);
+      const rest = { ...titles };
+      delete rest[id];
+      saveTitles(rest);
       if (id === sessionId) newChat();
       await refreshSessions();
     } catch (e) {
@@ -142,6 +170,7 @@ export default function App() {
   function patchLast(patch: Partial<UIMsg>, append = false) {
     setMessages((prev) => {
       const last = prev[prev.length - 1];
+      if (!last) return prev;
       const content =
         append && patch.content !== undefined
           ? last.content + patch.content
@@ -157,6 +186,7 @@ export default function App() {
     setInput("");
     setError("");
     setLoading(true);
+    rememberTitle(sessionId, question);
     setMessages((prev) => [
       ...prev,
       { role: "user", content: question },
@@ -170,14 +200,7 @@ export default function App() {
         );
       } else {
         const r = await api.askDoc(sessionId, question);
-        const seen = new Set<string>();
-        const sources = r.sources.filter((s) => {
-          const k = `${s.source}#${s.chunk}`;
-          if (seen.has(k)) return false;
-          seen.add(k);
-          return true;
-        });
-        patchLast({ content: r.answer, sources });
+        patchLast({ content: r.answer, sources: r.sources });
       }
       await refreshSessions();
     } catch (e) {
@@ -192,145 +215,260 @@ export default function App() {
 
   if (!loggedIn) {
     return (
-      <div className="login">
-        <h1 className="logo">AI CHAT</h1>
-        <p className="muted">로그인하거나 새 계정을 만드세요</p>
-        <input
-          placeholder="아이디 (3자 이상)"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-        />
-        <input
-          type="password"
-          placeholder="비밀번호 (8자 이상)"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-        />
-        <div className="row">
-          <button onClick={handleLogin}>로그인</button>
-          <button className="secondary" onClick={handleSignup}>
-            회원가입
-          </button>
-        </div>
-        {error && <p className="error">{error}</p>}
-      </div>
+      <Login
+        notice={error}
+        onSuccess={(guestDocs) => {
+          setError("");
+          if (guestDocs)
+            localStorage.setItem(docsKey(), JSON.stringify(guestDocs));
+          setMode(guestDocs ? "doc" : "chat");
+          setLoggedIn(true);
+        }}
+      />
     );
   }
 
+  const guest = api.isGuest();
+  const user = guest ? "게스트" : api.getUser();
+  const empty = messages.length === 0;
+  const titleOf = (id: string) => titles[id] ?? `대화 ${id.slice(0, 6)}`;
+
   return (
     <div className="app">
-      <button className="menu-btn" onClick={() => setMenuOpen((v) => !v)}>
-        ≡
-      </button>
+      {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} />}
 
-      <aside className={menuOpen ? "open" : ""}>
-        <div className="logo small">AI CHAT</div>
-        <button onClick={newChat}>+ 새 대화</button>
+      <aside id="sidebar" className={menuOpen ? "open" : ""}>
+        <div className="aside-head">
+          <Logo />
+          <button
+            className="ghost mobile-only"
+            aria-label="메뉴 닫기"
+            onClick={() => setMenuOpen(false)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
 
-        <div className="section">대화</div>
+        <button className="new-chat" onClick={newChat} disabled={loading}>
+          <Icon name="plus" />새 대화
+        </button>
+
+        <h2>대화</h2>
         <ul className="sessions">
+          {sessions.length === 0 && (
+            <li className="none">아직 나눈 대화가 없어요</li>
+          )}
           {sessions.map((id) => (
             <li key={id} className={id === sessionId ? "active" : ""}>
-              <span onClick={() => openSession(id)}>대화 {id.slice(0, 6)}</span>
-              <button className="icon" onClick={() => removeSession(id)}>
-                ×
+              <button
+                className="session"
+                title={titleOf(id)}
+                aria-current={id === sessionId ? "true" : undefined}
+                disabled={loading}
+                onClick={() => openSession(id)}
+              >
+                {titleOf(id)}
+              </button>
+              <button
+                className="ghost remove"
+                aria-label={`${titleOf(id)} 삭제`}
+                disabled={loading}
+                onClick={() => removeSession(id)}
+              >
+                <Icon name="trash" />
               </button>
             </li>
           ))}
         </ul>
 
-        <div className="section">문서 (이 브라우저에서 업로드)</div>
+        <h2
+          title={
+            guest ? undefined : "이 브라우저에서 업로드한 문서만 표시됩니다"
+          }
+        >
+          {guest ? "기본 문서" : "문서"}
+        </h2>
         <ul className="docs">
-          {docs.length === 0 && <li className="muted">없음</li>}
+          {docs.length === 0 && (
+            <li className="none">{guest ? "기본 문서를 불러오지 못했어요" : "이 브라우저에서 올린 문서가 없어요"}</li>
+          )}
           {docs.map((d) => (
             <li key={d.source}>
+              <Icon name="file" />
               <span title={d.source}>{d.source}</span>
-              <em>{d.chunks}</em>
+              <small>{d.chunks}개 조각</small>
             </li>
           ))}
         </ul>
 
-        <div className="who">{api.getUser()}</div>
-        <button className="secondary" onClick={logout}>
-          로그아웃
-        </button>
+        <div className="account">
+          <span className="avatar" aria-hidden="true">
+            {user.slice(0, 1).toUpperCase()}
+          </span>
+          <span className="name">{user}</span>
+          <button
+            className="ghost"
+            aria-label="로그아웃"
+            title="로그아웃"
+            onClick={logout}
+          >
+            <Icon name="logout" />
+          </button>
+        </div>
       </aside>
 
-      <main>
-        <div className="messages">
-          {messages.length === 0 && (
-            <div className="hero">
-              <div className="logo">■</div>
-              <h2>무슨 얘기 있으신가요?</h2>
-              <p className="muted">
-                {mode === "doc"
-                  ? "업로드한 문서에서 답을 찾아드려요"
-                  : "일반 대화 모드"}
-              </p>
-            </div>
-          )}
-          {messages.map((m, i) => (
-            <div key={i} className={`msg ${m.role}`}>
-              {m.content}
-              {m.sources && m.sources.length > 0 && (
-                <div className="sources">
-                  {m.sources.map((s) => (
-                    <span key={`${s.source}#${s.chunk}`} className="chip">
-                      {s.source} #{s.chunk}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-          <div ref={bottomRef} />
-        </div>
-
-        {error && <p className="error">{error}</p>}
-
-        <div className="composer">
-          <div className="modes">
-            <button
-              className={mode === "chat" ? "tab on" : "tab"}
-              onClick={() => setMode("chat")}
-            >
-              일반
-            </button>
-            <button
-              className={mode === "doc" ? "tab on" : "tab"}
-              onClick={() => setMode("doc")}
-            >
-              문서
-            </button>
-          </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".txt"
-            hidden
-            onChange={handleUpload}
-          />
+      <main className={empty ? "empty" : ""}>
+        <header className="topbar mobile-only">
           <button
-            className="secondary"
-            disabled={uploading}
-            onClick={() => fileRef.current?.click()}
-            title="TXT 업로드 (최대 1MB)"
+            className="ghost"
+            aria-label="메뉴 열기"
+            aria-expanded={menuOpen}
+            aria-controls="sidebar"
+            onClick={() => setMenuOpen(true)}
           >
-            {uploading ? "…" : "+ TXT"}
+            <Icon name="menu" />
           </button>
-          <input
-            placeholder="메시지를 입력하세요"
-            value={input}
-            disabled={loading}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) =>
-              e.key === "Enter" && !e.nativeEvent.isComposing && send()
-            }
-          />
-          <button onClick={send} disabled={loading}>
-            전송
-          </button>
+          <span>{empty ? "새 대화" : titleOf(sessionId)}</span>
+        </header>
+
+        {empty ? (
+          <div className="hero">
+            <h1>
+              {mode === "doc" ? (
+                <>
+                  문서에서 <mark>무엇을</mark> 찾아볼까요?
+                </>
+              ) : (
+                "무엇이 궁금하세요?"
+              )}
+            </h1>
+            <p>
+              {guest
+                ? "준비된 OpenRouter 문서에서 답을 찾고, 근거가 된 부분을 함께 보여드려요."
+                : mode === "doc"
+                ? "올려둔 문서에서 답을 찾고, 근거가 된 부분을 함께 보여드려요."
+                : "자유롭게 대화하거나, 문서 모드로 바꿔 내 자료에 질문해 보세요."}
+            </p>
+          </div>
+        ) : (
+          <div className="messages">
+            <div className="thread">
+              {messages.map((m, i) => (
+                <div key={i} className={`msg ${m.role}`}>
+                  {m.role === "user" ? (
+                    m.content
+                  ) : m.content === "" ? (
+                    <div className="thinking" role="status">
+                      <span>답변을 준비하고 있어요</span>
+                      <i />
+                      <i />
+                    </div>
+                  ) : (
+                    <Markdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        a: ({ href, children }) => (
+                          <a href={href} target="_blank" rel="noreferrer">
+                            {children}
+                          </a>
+                        ),
+                        table: ({ children }) => (
+                          <div className="table-wrap">
+                            <table>{children}</table>
+                          </div>
+                        ),
+                      }}
+                    >
+                      {m.content}
+                    </Markdown>
+                  )}
+                  {m.sources && !m.content.startsWith(NOT_FOUND) && (
+                    <Sources items={m.sources} />
+                  )}
+                </div>
+              ))}
+              <div ref={bottomRef} />
+            </div>
+          </div>
+        )}
+
+        <div className="dock">
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="composer">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              maxLength={1000}
+              aria-label="메시지"
+              placeholder={
+                mode === "doc" ? "문서에 대해 질문하세요" : "메시지를 입력하세요"
+              }
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            <div className="tools">
+              {guest ? (
+                <span className="guest-note">
+                  게스트는 기본 문서 검색만 할 수 있어요
+                </span>
+              ) : (
+                <>
+                  <div className="modes" role="group" aria-label="대화 모드">
+                    <button
+                      aria-pressed={mode === "chat"}
+                      onClick={() => setMode("chat")}
+                    >
+                      일반
+                    </button>
+                    <button
+                      aria-pressed={mode === "doc"}
+                      onClick={() => setMode("doc")}
+                    >
+                      문서
+                    </button>
+                  </div>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".txt"
+                    hidden
+                    onChange={handleUpload}
+                  />
+                  <button
+                    className="upload"
+                    disabled={uploading}
+                    onClick={() => fileRef.current?.click()}
+                    title="TXT 파일, 최대 1MB"
+                  >
+                    <Icon name="file" />
+                    {uploading ? "올리는 중…" : "TXT 올리기"}
+                  </button>
+                </>
+              )}
+              <button
+                className="send"
+                aria-label="전송"
+                onClick={send}
+                disabled={loading || !input.trim()}
+              >
+                <Icon name="send" />
+              </button>
+            </div>
+          </div>
         </div>
       </main>
     </div>
