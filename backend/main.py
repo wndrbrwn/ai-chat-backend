@@ -1,6 +1,7 @@
 import os
 import logging
 import sqlite3
+from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 load_dotenv()
 from database import (
@@ -16,6 +17,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
 from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
 from rag import answer_with_rag, answer_with_tools, collection, index_document
+from seed import ensure_base_documents
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from auth import hash_password, verify_password, create_access_token, decode_access_token
@@ -81,7 +83,16 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
     return user
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        logger.info("기본 문서 준비 완료, 새로 색인한 청크 = %s", ensure_base_documents(collection))
+    except Exception:
+        # 기본 문서가 없어도 나머지 기능은 쓸 수 있으므로 서버는 계속 띄운다
+        logger.exception("기본 문서 준비 실패")
+    yield
+
+app = FastAPI(lifespan = lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],

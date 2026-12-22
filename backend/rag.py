@@ -6,6 +6,8 @@ from embed_demo import embed
 from chunk_demo import chunk_text
 
 MAX_DISTANCE = 1.5
+CHUNK_SIZE = 600
+CHUNK_OVERLAP = 120
 
 def create_chroma_client():
     """CHROMA_MODE: persistent(기본, 디스크에 저장) 또는 memory(재시작하면 초기화)."""
@@ -45,7 +47,7 @@ def search_docs(query, collection, username):
 
 def index_document(source, text, collection, username):
     collection.delete(where = {"$and": [{"source": source}, {"username": username}]})
-    chunks = chunk_text(text, 600, 120)
+    chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
     ids = [f"{username} - {source} - {i}" for i in range(len(chunks))]
     metadatas = [{"source": source, "chunk": i, "username": username} for i in range(len(chunks))]
     collection.upsert(ids = ids, documents = chunks, embeddings = embed(chunks), metadatas = metadatas)
