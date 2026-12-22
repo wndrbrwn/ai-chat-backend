@@ -412,6 +412,7 @@ export default function App() {
             <textarea
               ref={inputRef}
               rows={1}
+              maxLength={1000}
               aria-label="메시지"
               placeholder={
                 mode === "doc" ? "문서에 대해 질문하세요" : "메시지를 입력하세요"

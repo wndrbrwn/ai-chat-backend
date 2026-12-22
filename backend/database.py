@@ -26,6 +26,15 @@ def init_database():
             )
         """)
         
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS api_usage (
+                day TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                calls INTEGER NOT NULL,
+                PRIMARY KEY (day, scope)
+            )
+        """)
+
         conn.commit()
 
     finally:

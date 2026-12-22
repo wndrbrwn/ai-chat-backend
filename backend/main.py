@@ -14,10 +14,11 @@ from database import (
     create_user,
     get_user
 )
-from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Depends
 from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
-from rag import answer_with_rag, answer_with_tools, collection, index_document
+from limits import LimitExceeded, client_ip, reserve_calls
+from rag import MAX_TOOL_ROUNDS, answer_with_rag, answer_with_tools, collection, index_document
 from seed import BASE_USER, ensure_base_documents
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
@@ -25,6 +26,7 @@ from auth import hash_password, verify_password, create_access_token, decode_acc
 from fastapi.middleware.cors import CORSMiddleware
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
+MAX_QUESTION_LENGTH = 1000
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl = "login")
 
@@ -126,9 +128,16 @@ client = AsyncOpenAI(
 )
 
 
+def charge(request, user, calls):
+    """외부 AI API를 부르기 전에 하루 한도에서 차감한다. 실패한 호출도 제공자 한도를 쓰므로 돌려주지 않는다."""
+    try:
+        reserve_calls(user["username"], client_ip(request), calls)
+    except LimitExceeded as e:
+        raise HTTPException(status_code = 429, detail = str(e))
+
 class ChatRequest(BaseModel):
-    session_id: str = Field(min_length=1)
-    question: str = Field(min_length=1)
+    session_id: str = Field(min_length=1, max_length=100)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
 
     @field_validator("session_id", "question", mode="before")
     @classmethod
@@ -194,9 +203,10 @@ def receive_message(data: UserMessage):
     return {"reply": f"{data.name}님, {data.message} 메시지를 받았습니다."}
 
 @app.post("/ask")
-async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_member)):
+async def ask_ai(request: Request, data: ChatRequest, user: dict = Depends(get_current_member)):
     # 1. 데이터베이스에서 이전 대화 불러오기
     messages = get_messages(user["username"], data.session_id)
+    charge(request, user, 1)
 
     try:
         # 2. AI에게 질문 전달
@@ -216,8 +226,9 @@ async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_member)):
     return {"answer": answer}
 
 @app.post("/ask-stream")
-async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_member)):
+async def ask_stream(request: Request, data: ChatRequest, user: dict = Depends(get_current_member)):
     messages = get_messages(user["username"], data.session_id)
+    charge(request, user, 1)
     gen = stream_ai_response(user["username"], data.session_id, data.question, messages)
 
     try:
@@ -241,8 +252,10 @@ async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_member)
     return StreamingResponse(stream_with_first(), media_type = "text/plain")        
     
 @app.post("/ask-doc")
-def ask_doc(data: ChatRequest, user: dict = Depends(get_current_user)):
+def ask_doc(request: Request, data: ChatRequest, user: dict = Depends(get_current_user)):
     history = get_messages(user["username"], data.session_id)
+    # 이전 대화가 있으면 질문을 다시 쓰는 호출이 한 번 더 있다
+    charge(request, user, 2 if history else 1)
     # 회원은 자기 문서만, 게스트는 기본 문서만 검색한다
     owner = BASE_USER if is_guest(user["username"]) else user["username"]
     try:
@@ -258,8 +271,9 @@ def ask_doc(data: ChatRequest, user: dict = Depends(get_current_user)):
     return {"answer": result["answer"], "sources": result["sources"]}
 
 @app.post("/ask-agent")
-def ask_agent(data: ChatRequest, user: dict = Depends(get_current_member)):
+def ask_agent(request: Request, data: ChatRequest, user: dict = Depends(get_current_member)):
     history = get_messages(user["username"], data.session_id)
+    charge(request, user, MAX_TOOL_ROUNDS)
 
     try:
         answer = answer_with_tools(data.question, history, collection, user["username"])
@@ -271,7 +285,7 @@ def ask_agent(data: ChatRequest, user: dict = Depends(get_current_member)):
     return {"answer": answer}
 
 @app.post("/documents")
-def upload_document(file: UploadFile = File(...), user: dict = Depends(get_current_member)):
+def upload_document(request: Request, file: UploadFile = File(...), user: dict = Depends(get_current_member)):
     if not file.filename.endswith(".txt"):
         raise HTTPException(status_code = 400, detail = ".txt 파일만 업로드할 수 있습니다.")
     
@@ -288,6 +302,8 @@ def upload_document(file: UploadFile = File(...), user: dict = Depends(get_curre
 
     if not text.strip():
         raise HTTPException(status_code = 400, detail = "빈 파일입니다.")
+
+    charge(request, user, 1)
 
     try:
         count = index_document(file.filename, text, collection, user["username"])

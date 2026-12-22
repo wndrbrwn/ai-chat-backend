@@ -6,6 +6,7 @@ from embed_demo import embed
 from chunk_demo import chunk_text
 
 MAX_DISTANCE = 1.5
+MAX_TOOL_ROUNDS = 3
 CHUNK_SIZE = 600
 CHUNK_OVERLAP = 120
 
@@ -101,7 +102,7 @@ def answer_with_tools(question, history, collection, username):
         }
     ]
 
-    for _ in range(3):
+    for _ in range(MAX_TOOL_ROUNDS):
         response = llm.chat.completions.create(
             model="openrouter/free",
             messages=messages,
