@@ -216,6 +216,12 @@ def test_cors_rejects_unknown_origin():
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert "access-control-allow-origin" not in unknown.headers
 
+def test_health_needs_no_login():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
 def test_signup_success(temp_db):
     response = client.post("/signup", json = {"username": "userA", "password": "password123"})
 

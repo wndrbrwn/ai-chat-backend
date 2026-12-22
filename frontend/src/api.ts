@@ -1,6 +1,4 @@
-const BASE = (
-  import.meta.env.VITE_API_URL || "http://localhost:8000"
-).replace(/\/+$/, "");
+import { request } from "./server";
 
 export type Message = { role: "user" | "assistant"; content: string };
 export type Source = { source: string; chunk: number };
@@ -10,7 +8,7 @@ export class UnauthorizedError extends Error {}
 export function errorMessage(e: unknown): string {
   // fetch는 서버에 연결하지 못하면 TypeError를 던진다
   if (e instanceof TypeError)
-    return "서버에 연결하지 못했습니다. 백엔드가 실행 중인지 확인해 주세요.";
+    return "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.";
   return e instanceof Error ? e.message : "알 수 없는 오류가 발생했습니다.";
 }
 
@@ -39,7 +37,7 @@ async function fail(res: Response, fallback: string): Promise<never> {
 }
 
 export async function signup(username: string, password: string) {
-  const res = await fetch(`${BASE}/signup`, {
+  const res = await request("/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
@@ -53,7 +51,7 @@ export async function signup(username: string, password: string) {
 
 export async function login(username: string, password: string) {
   // /login은 JSON이 아니라 form 형식(OAuth2PasswordRequestForm)을 받는다
-  const res = await fetch(`${BASE}/login`, {
+  const res = await request("/login", {
     method: "POST",
     body: new URLSearchParams({ username, password }),
   });
@@ -69,7 +67,7 @@ export const isGuest = () => getUser().startsWith(GUEST_PREFIX);
 export async function guestLogin(): Promise<
   { source: string; chunks: number }[]
 > {
-  const res = await fetch(`${BASE}/guest`, { method: "POST" });
+  const res = await request("/guest", { method: "POST" });
   if (!res.ok) await fail(res, "게스트 로그인에 실패했습니다.");
   const data = await res.json();
   localStorage.setItem("token", data.access_token);
@@ -78,14 +76,14 @@ export async function guestLogin(): Promise<
 }
 
 export async function listSessions(): Promise<string[]> {
-  const res = await fetch(`${BASE}/sessions`, { headers: authHeaders() });
+  const res = await request("/sessions", { headers: authHeaders() });
   if (!res.ok) await fail(res, "세션 목록을 불러오지 못했습니다.");
   return (await res.json()).sessions;
 }
 
 export async function getMessages(sessionId: string): Promise<Message[]> {
-  const res = await fetch(
-    `${BASE}/sessions/${encodeURIComponent(sessionId)}/messages`,
+  const res = await request(
+    `/sessions/${encodeURIComponent(sessionId)}/messages`,
     {
       headers: authHeaders(),
     }
@@ -95,7 +93,7 @@ export async function getMessages(sessionId: string): Promise<Message[]> {
 }
 
 export async function deleteSession(sessionId: string) {
-  const res = await fetch(`${BASE}/sessions/${encodeURIComponent(sessionId)}`, {
+  const res = await request(`/sessions/${encodeURIComponent(sessionId)}`, {
     method: "DELETE",
     headers: authHeaders(),
   });
@@ -107,7 +105,7 @@ export async function askStream(
   question: string,
   onText: (text: string) => void
 ) {
-  const res = await fetch(`${BASE}/ask-stream`, {
+  const res = await request("/ask-stream", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({ session_id: sessionId, question }),
@@ -127,7 +125,7 @@ export async function askDoc(
   sessionId: string,
   question: string
 ): Promise<{ answer: string; sources: Source[] }> {
-  const res = await fetch(`${BASE}/ask-doc`, {
+  const res = await request("/ask-doc", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({ session_id: sessionId, question }),
@@ -141,7 +139,7 @@ export async function uploadDocument(
 ): Promise<{ source: string; chunks: number }> {
   const form = new FormData();
   form.append("file", file); // Content-Type은 직접 지정하지 않음
-  const res = await fetch(`${BASE}/documents`, {
+  const res = await request("/documents", {
     method: "POST",
     headers: authHeaders(),
     body: form,

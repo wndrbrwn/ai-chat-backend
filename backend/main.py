@@ -194,6 +194,10 @@ def guest_login():
 def root():
     return {"message": "My first FastAPI server"}
 
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
 @app.get("/hello")
 def hello(name: str):
     return {"message": f"안녕하세요, {name}님!"}

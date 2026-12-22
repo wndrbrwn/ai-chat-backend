@@ -287,6 +287,26 @@ mark {
   text-underline-offset: 4px;
 }
 
+/* 서버가 잠에서 깨는 동안 표시 */
+.wake {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  z-index: 50;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.wake p {
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--mark);
+  color: var(--on-mark);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+}
+
 /* 사이드바 */
 .app {
   display: grid;
