@@ -1,6 +1,7 @@
 import os
 import logging
 import sqlite3
+from collections import Counter
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 load_dotenv()
@@ -17,10 +18,10 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
 from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
 from rag import answer_with_rag, answer_with_tools, collection, index_document
-from seed import ensure_base_documents
+from seed import BASE_USER, ensure_base_documents
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
-from auth import hash_password, verify_password, create_access_token, decode_access_token
+from auth import hash_password, verify_password, create_access_token, decode_access_token, is_guest, new_guest_name
 from fastapi.middleware.cors import CORSMiddleware
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
@@ -75,11 +76,20 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
     if username is None:
         raise HTTPException(status_code = 401, detail = "유효하지 않은 토큰입니다.", headers = {"WWW-Authenticate": "Bearer"},)
     
+    # 게스트는 DB에 저장하지 않는다. 서명된 토큰만으로 확인하므로 서버가 재시작해도 유효하다
+    if is_guest(username):
+        return {"username": username}
+
     user = get_user(username)
     
     if user is None:
         raise HTTPException(status_code = 401, detail = "유효하지 않은 토큰입니다.", headers = {"WWW-Authenticate": "Bearer"},)
     
+    return user
+
+def get_current_member(user: dict = Depends(get_current_user)):
+    if is_guest(user["username"]):
+        raise HTTPException(status_code = 403, detail = "게스트는 기본 문서 검색만 이용할 수 있습니다. 회원가입 후 이용해 주세요.")
     return user
 
 
@@ -140,6 +150,8 @@ class SignupRequest(BaseModel):
 
 @app.post("/signup", status_code=201)
 def signup(data: SignupRequest):
+    if data.username == BASE_USER or is_guest(data.username):
+        raise HTTPException(status_code = 409, detail = "사용할 수 없는 아이디입니다.")
     try:
         create_user(data.username, hash_password(data.password))
     except sqlite3.IntegrityError:
@@ -157,6 +169,18 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
         "token_type": "bearer"
     }
 
+@app.post("/guest")
+def guest_login():
+    username = new_guest_name()
+    chunks = collection.get(where = {"username": BASE_USER}, include = ["metadatas"])["metadatas"]
+    counts = Counter(m["source"] for m in chunks)
+    return {
+        "access_token": create_access_token(username),
+        "token_type": "bearer",
+        "username": username,
+        "documents": [{"source": s, "chunks": n} for s, n in sorted(counts.items())]
+    }
+
 @app.get("/")
 def root():
     return {"message": "My first FastAPI server"}
@@ -170,7 +194,7 @@ def receive_message(data: UserMessage):
     return {"reply": f"{data.name}님, {data.message} 메시지를 받았습니다."}
 
 @app.post("/ask")
-async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_user)):
+async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_member)):
     # 1. 데이터베이스에서 이전 대화 불러오기
     messages = get_messages(user["username"], data.session_id)
 
@@ -192,7 +216,7 @@ async def ask_ai(data: ChatRequest, user: dict = Depends(get_current_user)):
     return {"answer": answer}
 
 @app.post("/ask-stream")
-async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_user)):
+async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_member)):
     messages = get_messages(user["username"], data.session_id)
     gen = stream_ai_response(user["username"], data.session_id, data.question, messages)
 
@@ -219,8 +243,10 @@ async def ask_stream(data: ChatRequest, user: dict = Depends(get_current_user)):
 @app.post("/ask-doc")
 def ask_doc(data: ChatRequest, user: dict = Depends(get_current_user)):
     history = get_messages(user["username"], data.session_id)
+    # 회원은 자기 문서만, 게스트는 기본 문서만 검색한다
+    owner = BASE_USER if is_guest(user["username"]) else user["username"]
     try:
-        result = answer_with_rag(data.question, collection, history, user["username"])
+        result = answer_with_rag(data.question, collection, history, owner)
     
     except Exception:
         logger.exception("RAG 요청 실패")
@@ -232,7 +258,7 @@ def ask_doc(data: ChatRequest, user: dict = Depends(get_current_user)):
     return {"answer": result["answer"], "sources": result["sources"]}
 
 @app.post("/ask-agent")
-def ask_agent(data: ChatRequest, user: dict = Depends(get_current_user)):
+def ask_agent(data: ChatRequest, user: dict = Depends(get_current_member)):
     history = get_messages(user["username"], data.session_id)
 
     try:
@@ -245,7 +271,7 @@ def ask_agent(data: ChatRequest, user: dict = Depends(get_current_user)):
     return {"answer": answer}
 
 @app.post("/documents")
-def upload_document(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+def upload_document(file: UploadFile = File(...), user: dict = Depends(get_current_member)):
     if not file.filename.endswith(".txt"):
         raise HTTPException(status_code = 400, detail = ".txt 파일만 업로드할 수 있습니다.")
     

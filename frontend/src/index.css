@@ -252,6 +252,28 @@ mark {
 .primary:disabled {
   opacity: 0.6;
 }
+.guest {
+  height: 48px;
+  border-radius: 10px;
+  font-weight: 600;
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.guest:hover:not(:disabled) {
+  background: var(--hover);
+}
+.guest:disabled {
+  opacity: 0.6;
+}
+.hint {
+  margin-top: -8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.guest-note {
+  color: var(--muted);
+  font-size: 13px;
+}
 .switch {
   color: var(--muted);
   font-size: 14px;

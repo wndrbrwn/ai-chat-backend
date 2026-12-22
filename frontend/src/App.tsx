@@ -35,7 +35,9 @@ export default function App() {
   const [sessionId, setSessionId] = useState<string>(crypto.randomUUID());
   const [messages, setMessages] = useState<UIMsg[]>([]);
   const [input, setInput] = useState("");
-  const [mode, setMode] = useState<"chat" | "doc">("chat");
+  const [mode, setMode] = useState<"chat" | "doc">(
+    api.isGuest() ? "doc" : "chat"
+  );
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -47,6 +49,11 @@ export default function App() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   function logout() {
+    if (api.isGuest()) {
+      // 게스트는 매번 새 계정이므로 이 브라우저에 남긴 기록도 지운다
+      localStorage.removeItem(docsKey());
+      localStorage.removeItem(titlesKey());
+    }
     api.clearToken();
     setLoggedIn(false);
     setSessions([]);
@@ -213,15 +220,19 @@ export default function App() {
     return (
       <Login
         notice={error}
-        onSuccess={() => {
+        onSuccess={(guestDocs) => {
           setError("");
+          if (guestDocs)
+            localStorage.setItem(docsKey(), JSON.stringify(guestDocs));
+          setMode(guestDocs ? "doc" : "chat");
           setLoggedIn(true);
         }}
       />
     );
   }
 
-  const user = api.getUser();
+  const guest = api.isGuest();
+  const user = guest ? "게스트" : api.getUser();
   const empty = messages.length === 0;
   const titleOf = (id: string) => titles[id] ?? `대화 ${id.slice(0, 6)}`;
 
@@ -273,10 +284,16 @@ export default function App() {
           ))}
         </ul>
 
-        <h2 title="이 브라우저에서 업로드한 문서만 표시됩니다">문서</h2>
+        <h2
+          title={
+            guest ? undefined : "이 브라우저에서 업로드한 문서만 표시됩니다"
+          }
+        >
+          {guest ? "기본 문서" : "문서"}
+        </h2>
         <ul className="docs">
           {docs.length === 0 && (
-            <li className="none">이 브라우저에서 올린 문서가 없어요</li>
+            <li className="none">{guest ? "기본 문서를 불러오지 못했어요" : "이 브라우저에서 올린 문서가 없어요"}</li>
           )}
           {docs.map((d) => (
             <li key={d.source}>
@@ -329,7 +346,9 @@ export default function App() {
               )}
             </h1>
             <p>
-              {mode === "doc"
+              {guest
+                ? "준비된 OpenRouter 문서에서 답을 찾고, 근거가 된 부분을 함께 보여드려요."
+                : mode === "doc"
                 ? "올려둔 문서에서 답을 찾고, 근거가 된 부분을 함께 보여드려요."
                 : "자유롭게 대화하거나, 문서 모드로 바꿔 내 자료에 질문해 보세요."}
             </p>
@@ -411,36 +430,44 @@ export default function App() {
               }}
             />
             <div className="tools">
-              <div className="modes" role="group" aria-label="대화 모드">
-                <button
-                  aria-pressed={mode === "chat"}
-                  onClick={() => setMode("chat")}
-                >
-                  일반
-                </button>
-                <button
-                  aria-pressed={mode === "doc"}
-                  onClick={() => setMode("doc")}
-                >
-                  문서
-                </button>
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".txt"
-                hidden
-                onChange={handleUpload}
-              />
-              <button
-                className="upload"
-                disabled={uploading}
-                onClick={() => fileRef.current?.click()}
-                title="TXT 파일, 최대 1MB"
-              >
-                <Icon name="file" />
-                {uploading ? "올리는 중…" : "TXT 올리기"}
-              </button>
+              {guest ? (
+                <span className="guest-note">
+                  게스트는 기본 문서 검색만 할 수 있어요
+                </span>
+              ) : (
+                <>
+                  <div className="modes" role="group" aria-label="대화 모드">
+                    <button
+                      aria-pressed={mode === "chat"}
+                      onClick={() => setMode("chat")}
+                    >
+                      일반
+                    </button>
+                    <button
+                      aria-pressed={mode === "doc"}
+                      onClick={() => setMode("doc")}
+                    >
+                      문서
+                    </button>
+                  </div>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".txt"
+                    hidden
+                    onChange={handleUpload}
+                  />
+                  <button
+                    className="upload"
+                    disabled={uploading}
+                    onClick={() => fileRef.current?.click()}
+                    title="TXT 파일, 최대 1MB"
+                  >
+                    <Icon name="file" />
+                    {uploading ? "올리는 중…" : "TXT 올리기"}
+                  </button>
+                </>
+              )}
               <button
                 className="send"
                 aria-label="전송"

@@ -2,7 +2,10 @@ import { useState } from "react";
 import * as api from "./api";
 import Logo from "./Logo";
 
-type Props = { notice: string; onSuccess: () => void };
+type Props = {
+  notice: string;
+  onSuccess: (guestDocs?: { source: string; chunks: number }[]) => void;
+};
 
 export default function Login({ notice, onSuccess }: Props) {
   const [tab, setTab] = useState<"login" | "signup">("login");
@@ -28,6 +31,18 @@ export default function Login({ notice, onSuccess }: Props) {
           ? "아이디 또는 비밀번호가 올바르지 않습니다."
           : api.errorMessage(err)
       );
+      setBusy(false);
+    }
+  }
+
+  async function enterAsGuest() {
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      onSuccess(await api.guestLogin());
+    } catch (err) {
+      setError(api.errorMessage(err));
       setBusy(false);
     }
   }
@@ -88,6 +103,19 @@ export default function Login({ notice, onSuccess }: Props) {
           <button className="primary" disabled={busy}>
             {busy ? "잠시만요…" : isSignup ? "가입하고 시작하기" : "로그인"}
           </button>
+          <button
+            type="button"
+            className="guest"
+            disabled={busy}
+            onClick={enterAsGuest}
+          >
+            게스트로 체험
+          </button>
+          <p className="hint">
+            {isSignup
+              ? "데모 서버라 계정과 대화, 올린 문서는 서버가 재시작되면 사라져요."
+              : "가입 없이 준비된 OpenRouter 문서에 바로 질문해 볼 수 있어요."}
+          </p>
           <p className="switch">
             {isSignup ? "이미 계정이 있나요?" : "계정이 없나요?"}
             <button

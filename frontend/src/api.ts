@@ -63,6 +63,20 @@ export async function login(username: string, password: string) {
   localStorage.setItem("user", username);
 }
 
+const GUEST_PREFIX = "guest:";
+export const isGuest = () => getUser().startsWith(GUEST_PREFIX);
+
+export async function guestLogin(): Promise<
+  { source: string; chunks: number }[]
+> {
+  const res = await fetch(`${BASE}/guest`, { method: "POST" });
+  if (!res.ok) await fail(res, "게스트 로그인에 실패했습니다.");
+  const data = await res.json();
+  localStorage.setItem("token", data.access_token);
+  localStorage.setItem("user", data.username);
+  return data.documents;
+}
+
 export async function listSessions(): Promise<string[]> {
   const res = await fetch(`${BASE}/sessions`, { headers: authHeaders() });
   if (!res.ok) await fail(res, "세션 목록을 불러오지 못했습니다.");

@@ -1,4 +1,5 @@
 import os
+import uuid
 from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
@@ -6,6 +7,7 @@ import jwt
 SECRET_KEY = os.environ["JWT_SECRET"]
 ALGORITHM = "HS256"
 EXPIRE_MINUTES = 30
+GUEST_PREFIX = "guest:"
 
 
 def hash_password(password: str) -> str:
@@ -14,6 +16,12 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+
+def new_guest_name() -> str:
+    return f"{GUEST_PREFIX}{uuid.uuid4().hex}"
+
+def is_guest(username: str) -> bool:
+    return username.startswith(GUEST_PREFIX)
 
 def create_access_token(username: str) -> str:
     payload = {
