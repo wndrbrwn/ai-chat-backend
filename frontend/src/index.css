@@ -588,13 +588,13 @@ main.empty {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-.sources h3 {
+.msg.assistant .sources h3 {
   margin: 0 0 8px;
   color: var(--muted);
   font-size: 13px;
   font-weight: 600;
 }
-.sources ul {
+.msg.assistant .sources ul {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -634,12 +634,13 @@ main.empty {
 .sources details[open] summary small {
   color: var(--text);
 }
-.sources blockquote {
+.msg.assistant .sources blockquote {
   max-height: 260px;
   margin: 0;
   padding: 10px 12px 12px;
   overflow: auto;
-  border-top: 1px solid var(--line);
+  border: solid var(--line);
+  border-width: 1px 0 0;
   color: var(--muted);
   font-size: 13px;
   white-space: pre-wrap;

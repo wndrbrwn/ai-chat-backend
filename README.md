@@ -13,6 +13,9 @@ FastAPI 기반 LLM 챗 서비스. 일반 대화(스트리밍)와 업로드 문�
 - 문서 질의(RAG): .txt 업로드 → 청킹(600자/120자 겹침) → 임베딩 → ChromaDB 저장 → 상위 5개 청크 검색 → 답변 + 출처 표시
 - 검색 품질 보정: 후속 질문을 독립 질문으로 재작성, 거리 임계값(1.5) 초과 시 "문서에서 찾을 수 없습니다" 반환
 - 사용자별 격리: 대화(SQLite)와 문서(Chroma 메타데이터 필터)를 username 기준으로 분리
+- 게스트 체험: 가입 없이 기본 문서(`openrouter_*.txt`)만 검색, 업로드와 일반 대화는 차단
+- 호출 제한: 사용자별·IP별·전체 하루 AI 호출 한도, 초과 시 429와 안내 문구
+- 근거 패널: 답변에 쓰인 문서 조각의 원문을 펼쳐 확인, 대화를 다시 열어도 유지
 - Tool Calling 기반 `/ask-agent` (실험적)
 
 ## 기술 스택
@@ -37,12 +40,17 @@ backend/
   rag.py
   database.py
   auth.py
+  limits.py       # 하루 호출 한도
+  seed.py         # 기본 문서 자동 색인
+  export_seed.py  # 기본 문서 벡터 내보내기
+  seed/
   eval/
   test_*.py
 frontend/
   src/
     App.tsx
     api.ts
+    server.ts     # 서버 깨우기 확인
 ```
 
 ## 실행
@@ -80,6 +88,30 @@ docker compose up --build
 - SQLite와 ChromaDB는 Docker 볼륨에 저장되어 컨테이너를 재시작해도 유지됩니다.
 - 프론트엔드는 별도로 `frontend/`에서 `npm install && npm run dev`로 실행합니다.
 
+### 환경변수
+
+선택 항목과 기본값은 `.env.example`, `frontend/.env.example`에 있습니다.
+
+| 이름 | 위치 | 설명 |
+| --- | --- | --- |
+| `OPENROUTER_API_KEY`, `JWT_SECRET` | 백엔드 | 필수 |
+| `ALLOWED_ORIGINS` | 백엔드 | 허용할 프론트 주소, 쉼표로 구분 |
+| `CHROMA_MODE` | 백엔드 | `persistent`(기본, 디스크 저장) 또는 `memory` |
+| `CHROMA_PATH`, `DB_PATH` | 백엔드 | 저장 위치 |
+| `DAILY_LIMIT_PER_USER`, `DAILY_LIMIT_PER_IP`, `DAILY_LIMIT_TOTAL` | 백엔드 | 하루 AI 호출 한도 (기본 10 / 20 / 45) |
+| `CLIENT_IP_HEADER` | 백엔드 | 프록시 뒤에서 접속자 IP를 읽을 헤더 |
+| `VITE_API_URL` | 프론트 | 백엔드 주소 (빌드 시 포함되므로 비밀 값 금지) |
+
+한도는 질문 수가 아닌 호출 수로 셉니다: 일반 대화 1, 문서 질문 1(이어지는 질문은 2), 에이전트 3, 업로드 1.
+
+### 기본 문서
+
+서버는 시작할 때 `backend/seed/base_docs.json`의 미리 계산한 벡터로 기본 문서를 색인하므로 임베딩 API를 호출하지 않습니다. 기본 문서를 고쳤다면 앱에서 다시 업로드한 뒤 벡터를 내보냅니다.
+
+```bash
+cd backend && python export_seed.py <업로드한 사용자 이름>
+```
+
 ## 검색 평가
 
 질문-근거 문장 20개의 골든셋으로 hit rate@k 측정 (정답 근거 문장이 상위 k개 청크에 포함되는지).
@@ -101,4 +133,5 @@ docker compose up --build
 - 무료 모델(`openrouter/free`) 사용으로 Tool Calling이 불안정하고, `/ask-agent`는 출처 표시와 거리 필터가 없음
 - 액세스 토큰 만료 30분, 리프레시 토큰 없음, 토큰을 localStorage에 저장(XSS 위험)
 - 스트리밍 도중 오류가 나면 연결만 끊김
+- 무료 서버 배포에서는 재시작할 때 계정, 대화, 업로드 문서, 호출 한도 집계가 초기화됨
 - .txt 파일만 지원 (1MB 제한)
