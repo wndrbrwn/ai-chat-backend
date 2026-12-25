@@ -1,7 +1,6 @@
 import os
 import logging
 import sqlite3
-from collections import Counter
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 load_dotenv()
@@ -11,6 +10,7 @@ from database import (
     get_messages_with_sources,
     get_sessions,
     delete_messages,
+    transfer_messages,
     save_exchange,
     create_user,
     get_user
@@ -18,15 +18,26 @@ from database import (
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Depends
 from pydantic import BaseModel, Field, field_validator
 from openai import AsyncOpenAI
-from limits import LimitExceeded, client_ip, reserve_calls
-from rag import MAX_TOOL_ROUNDS, answer_with_rag, answer_with_tools, collection, index_document
-from seed import BASE_USER, ensure_base_documents
+from limits import LimitExceeded, client_ip, remaining_calls, reserve_calls
+from rag import (
+    MAX_TOOL_ROUNDS,
+    answer_with_rag,
+    answer_with_tools,
+    collection,
+    delete_other_documents,
+    index_document,
+    list_documents,
+    read_document_text,
+    transfer_documents
+)
+from seed import BASE_TITLES, BASE_USER, ensure_base_documents
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from auth import hash_password, verify_password, create_access_token, decode_access_token, is_guest, is_password_too_long, new_guest_name
 from fastapi.middleware.cors import CORSMiddleware
 
 MAX_UPLOAD_BYTES = 1 * 1024 * 1024
+MAX_GUEST_UPLOAD_BYTES = 100 * 1024
 MAX_QUESTION_LENGTH = 1000
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl = "login")
@@ -92,7 +103,7 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
 
 def get_current_member(user: dict = Depends(get_current_user)):
     if is_guest(user["username"]):
-        raise HTTPException(status_code = 403, detail = "게스트는 기본 문서 검색만 이용할 수 있습니다. 회원가입 후 이용해 주세요.")
+        raise HTTPException(status_code = 403, detail = "게스트는 이용할 수 없는 기능입니다. 회원가입 후 이용해 주세요.")
     return user
 
 
@@ -157,6 +168,21 @@ class UserMessage(BaseModel):
 class SignupRequest(BaseModel):
     username: str = Field(min_length=3)
     password: str = Field(min_length=8)
+    # 게스트로 쓰던 대화와 문서를 새 계정으로 옮길 때만 보낸다
+    guest_token: str | None = None
+
+def take_over_guest(guest_token, username):
+    """게스트의 대화와 문서를 옮긴다. 실패해도 가입은 유지하고 False를 돌려준다."""
+    guest = decode_access_token(guest_token)
+    if guest is None or not is_guest(guest):
+        return False
+    try:
+        transfer_documents(collection, guest, username)
+        transfer_messages(guest, username)
+    except Exception:
+        logger.exception("게스트 기록 이전 실패")
+        return False
+    return True
 
 @app.post("/signup", status_code=201)
 def signup(data: SignupRequest):
@@ -168,7 +194,8 @@ def signup(data: SignupRequest):
         create_user(data.username, hash_password(data.password))
     except sqlite3.IntegrityError:
         raise HTTPException(status_code = 409, detail = "이미 존재하는 사용자입니다.")
-    return {"username": data.username}
+    transferred = take_over_guest(data.guest_token, data.username) if data.guest_token else False
+    return {"username": data.username, "transferred": transferred}
 
 @app.post("/login")
 def login(form: OAuth2PasswordRequestForm = Depends()):
@@ -184,13 +211,10 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
 @app.post("/guest")
 def guest_login():
     username = new_guest_name()
-    chunks = collection.get(where = {"username": BASE_USER}, include = ["metadatas"])["metadatas"]
-    counts = Counter(m["source"] for m in chunks)
     return {
         "access_token": create_access_token(username),
         "token_type": "bearer",
-        "username": username,
-        "documents": [{"source": s, "chunks": n} for s, n in sorted(counts.items())]
+        "username": username
     }
 
 @app.get("/")
@@ -210,7 +234,7 @@ def receive_message(data: UserMessage):
     return {"reply": f"{data.name}님, {data.message} 메시지를 받았습니다."}
 
 @app.post("/ask")
-async def ask_ai(request: Request, data: ChatRequest, user: dict = Depends(get_current_member)):
+async def ask_ai(request: Request, data: ChatRequest, user: dict = Depends(get_current_user)):
     # 1. 데이터베이스에서 이전 대화 불러오기
     messages = get_messages(user["username"], data.session_id)
     charge(request, user, 1)
@@ -233,7 +257,7 @@ async def ask_ai(request: Request, data: ChatRequest, user: dict = Depends(get_c
     return {"answer": answer}
 
 @app.post("/ask-stream")
-async def ask_stream(request: Request, data: ChatRequest, user: dict = Depends(get_current_member)):
+async def ask_stream(request: Request, data: ChatRequest, user: dict = Depends(get_current_user)):
     messages = get_messages(user["username"], data.session_id)
     charge(request, user, 1)
     gen = stream_ai_response(user["username"], data.session_id, data.question, messages)
@@ -263,8 +287,8 @@ def ask_doc(request: Request, data: ChatRequest, user: dict = Depends(get_curren
     history = get_messages(user["username"], data.session_id)
     # 이전 대화가 있으면 질문을 다시 쓰는 호출이 한 번 더 있다
     charge(request, user, 2 if history else 1)
-    # 회원은 자기 문서만, 게스트는 기본 문서만 검색한다
-    owner = BASE_USER if is_guest(user["username"]) else user["username"]
+    # 회원은 자기 문서만, 게스트는 기본 문서와 자기가 올린 문서를 검색한다
+    owner = [BASE_USER, user["username"]] if is_guest(user["username"]) else user["username"]
     try:
         result = answer_with_rag(data.question, collection, history, owner)
     
@@ -291,15 +315,44 @@ def ask_agent(request: Request, data: ChatRequest, user: dict = Depends(get_curr
     save_exchange(user["username"], data.session_id, data.question, answer)
     return {"answer": answer}
 
+@app.get("/usage")
+def get_usage(request: Request, user: dict = Depends(get_current_user)):
+    return {"remaining": remaining_calls(user["username"], client_ip(request))}
+
+@app.get("/documents")
+def get_documents(user: dict = Depends(get_current_user)):
+    documents = [
+        {"source": s, "title": s, "chunks": n, "base": False}
+        for s, n in list_documents(collection, user["username"])
+    ]
+    if is_guest(user["username"]):
+        documents += [
+            {"source": s, "title": BASE_TITLES.get(s, s), "chunks": n, "base": True}
+            for s, n in list_documents(collection, BASE_USER)
+        ]
+    return {"documents": documents}
+
+@app.get("/documents/text")
+def get_document_text(source: str, base: bool = False, user: dict = Depends(get_current_user)):
+    # 기본 문서는 공개 자료라 누구나 읽을 수 있고, 그 외에는 자기 문서만 읽는다
+    text = read_document_text(source, collection, BASE_USER if base else user["username"])
+    if text is None:
+        raise HTTPException(status_code = 404, detail = "문서를 찾을 수 없습니다.")
+    return {"text": text}
+
 @app.post("/documents")
-def upload_document(request: Request, file: UploadFile = File(...), user: dict = Depends(get_current_member)):
+def upload_document(request: Request, file: UploadFile = File(...), user: dict = Depends(get_current_user)):
     if not file.filename.endswith(".txt"):
         raise HTTPException(status_code = 400, detail = ".txt 파일만 업로드할 수 있습니다.")
     
-    raw = file.file.read(MAX_UPLOAD_BYTES + 1)
+    guest = is_guest(user["username"])
+    max_bytes = MAX_GUEST_UPLOAD_BYTES if guest else MAX_UPLOAD_BYTES
+    raw = file.file.read(max_bytes + 1)
     
-    if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code = 413, detail = "파일이 너무 큽니다. 최대 1MB까지 가능합니다.")
+    if len(raw) > max_bytes:
+        detail = ("게스트는 100KB까지 올릴 수 있습니다. 가입하면 1MB까지 가능합니다." if guest
+                  else "파일이 너무 큽니다. 최대 1MB까지 가능합니다.")
+        raise HTTPException(status_code = 413, detail = detail)
 
     try:
         text = raw.decode("utf-8")
@@ -314,6 +367,9 @@ def upload_document(request: Request, file: UploadFile = File(...), user: dict =
 
     try:
         count = index_document(file.filename, text, collection, user["username"])
+        if guest:
+            # 게스트 문서는 1개만 둔다. 새 문서 색인이 끝난 뒤에 이전 문서를 지운다
+            delete_other_documents(file.filename, collection, user["username"])
 
     except Exception:
         logger.exception("문서 색인 실패")

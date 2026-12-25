@@ -1,5 +1,6 @@
 import os
 import json
+from collections import Counter
 import chromadb
 from openai import OpenAI
 from embed_demo import embed
@@ -54,9 +55,41 @@ def index_document(source, text, collection, username):
     collection.upsert(ids = ids, documents = chunks, embeddings = embed(chunks), metadatas = metadatas)
     return len(chunks)
 
+def list_documents(collection, username):
+    """사용자가 가진 문서의 (이름, 청크 수) 목록."""
+    metadatas = collection.get(where = {"username": username}, include = ["metadatas"])["metadatas"]
+    return sorted(Counter(m["source"] for m in metadatas).items())
+
+def read_document_text(source, collection, username):
+    """청크의 겹친 부분을 빼고 이어 붙여 원문을 되살린다. 문서가 없으면 None."""
+    found = collection.get(where = {"$and": [{"source": source}, {"username": username}]},
+                           include = ["documents", "metadatas"])
+    pairs = sorted(zip(found["metadatas"], found["documents"]), key = lambda p: p[0]["chunk"])
+    if not pairs:
+        return None
+    return "".join(text[:CHUNK_SIZE - CHUNK_OVERLAP] for _, text in pairs)
+
+def delete_other_documents(source, collection, username):
+    collection.delete(where = {"$and": [{"source": {"$ne": source}}, {"username": username}]})
+
+def transfer_documents(collection, old_username, new_username):
+    """저장된 벡터를 그대로 써서 문서 소유자를 바꾼다. 임베딩 API는 호출하지 않는다."""
+    found = collection.get(where = {"username": old_username}, include = ["documents", "embeddings", "metadatas"])
+    if not found["ids"]:
+        return
+    collection.upsert(
+        ids = [f"{new_username} - {m['source']} - {m['chunk']}" for m in found["metadatas"]],
+        documents = found["documents"],
+        embeddings = found["embeddings"],
+        metadatas = [{**m, "username": new_username} for m in found["metadatas"]],
+    )
+    collection.delete(ids = found["ids"])
+
 def answer_with_rag(question, collection, history, username):
+    """username에 목록을 주면 그 소유자들의 문서를 함께 검색한다."""
+    owner = username if isinstance(username, str) else {"$in": username}
     search_query = rewrite_query(question, history)
-    results = collection.query(query_embeddings = embed([search_query]), n_results = 5, where = {"username": username},)
+    results = collection.query(query_embeddings = embed([search_query]), n_results = 5, where = {"username": owner},)
     chunks = results["documents"][0]
     metadatas = results["metadatas"][0] 
     distances = results["distances"][0]

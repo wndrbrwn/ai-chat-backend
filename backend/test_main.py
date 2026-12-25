@@ -226,7 +226,7 @@ def test_signup_success(temp_db):
     response = client.post("/signup", json = {"username": "userA", "password": "password123"})
 
     assert response.status_code == 201
-    assert response.json() == {"username": "userA"}
+    assert response.json() == {"username": "userA", "transferred": False}
 
 def test_signup_duplicate_username(temp_db):
     payload = {"username": "userA", "password": "password123"}
