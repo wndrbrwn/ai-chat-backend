@@ -1,7 +1,9 @@
 import type { Source } from "./api";
 import Icon from "./Icon";
 
-export default function Sources({ items }: { items: Source[] }) {
+type Props = { items: Source[]; titleOf: (source: string) => string };
+
+export default function Sources({ items, titleOf }: Props) {
   if (items.length === 0) return null;
   return (
     <section className="sources" aria-label="근거 문서">
@@ -12,7 +14,7 @@ export default function Sources({ items }: { items: Source[] }) {
             <details>
               <summary>
                 <Icon name="file" />
-                <span>{s.source}</span>
+                <span>{titleOf(s.source)}</span>
                 <small>#{s.chunk + 1}</small>
               </summary>
               <blockquote>{s.text}</blockquote>

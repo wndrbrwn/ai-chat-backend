@@ -1,6 +1,12 @@
 import { request } from "./server";
 
 export type Source = { source: string; chunk: number; text: string };
+export type Doc = {
+  source: string;
+  title: string;
+  chunks: number;
+  base: boolean;
+};
 export type Message = {
   role: "user" | "assistant";
   content: string;
@@ -40,17 +46,24 @@ async function fail(res: Response, fallback: string): Promise<never> {
   throw new Error(message);
 }
 
-export async function signup(username: string, password: string) {
+// 게스트로 쓰던 중이면 토큰을 함께 보내 대화와 문서를 새 계정으로 옮긴다.
+// 옮겼으면 true를 돌려준다
+export async function signup(
+  username: string,
+  password: string
+): Promise<boolean> {
+  const guest_token = isGuest() ? localStorage.getItem("token") : null;
   const res = await request("/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, guest_token }),
   });
   if (!res.ok) {
     if (res.status === 422)
       throw new Error("아이디 3자 이상, 비밀번호 8자 이상이어야 합니다.");
     await fail(res, "회원가입에 실패했습니다.");
   }
+  return (await res.json()).transferred;
 }
 
 export async function login(username: string, password: string) {
@@ -68,15 +81,36 @@ export async function login(username: string, password: string) {
 const GUEST_PREFIX = "guest:";
 export const isGuest = () => getUser().startsWith(GUEST_PREFIX);
 
-export async function guestLogin(): Promise<
-  { source: string; chunks: number }[]
-> {
+export async function guestLogin() {
   const res = await request("/guest", { method: "POST" });
   if (!res.ok) await fail(res, "게스트 로그인에 실패했습니다.");
   const data = await res.json();
   localStorage.setItem("token", data.access_token);
   localStorage.setItem("user", data.username);
-  return data.documents;
+}
+
+export async function getRemaining(): Promise<number> {
+  const res = await request("/usage", { headers: authHeaders() });
+  if (!res.ok) await fail(res, "남은 횟수를 불러오지 못했습니다.");
+  return (await res.json()).remaining;
+}
+
+export async function listDocuments(): Promise<Doc[]> {
+  const res = await request("/documents", { headers: authHeaders() });
+  if (!res.ok) await fail(res, "문서 목록을 불러오지 못했습니다.");
+  return (await res.json()).documents;
+}
+
+export async function getDocumentText(doc: Doc): Promise<string> {
+  const query = new URLSearchParams({
+    source: doc.source,
+    base: String(doc.base),
+  });
+  const res = await request(`/documents/text?${query}`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) await fail(res, "문서를 불러오지 못했습니다.");
+  return (await res.json()).text;
 }
 
 export async function listSessions(): Promise<string[]> {
@@ -138,9 +172,7 @@ export async function askDoc(
   return res.json();
 }
 
-export async function uploadDocument(
-  file: File
-): Promise<{ source: string; chunks: number }> {
+export async function uploadDocument(file: File) {
   const form = new FormData();
   form.append("file", file); // Content-Type은 직접 지정하지 않음
   const res = await request("/documents", {
@@ -149,5 +181,4 @@ export async function uploadDocument(
     body: form,
   });
   if (!res.ok) await fail(res, "문서 업로드에 실패했습니다.");
-  return res.json();
 }

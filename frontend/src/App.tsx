@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import * as api from "./api";
+import DocViewer from "./DocViewer";
 import Icon from "./Icon";
 import Login from "./Login";
 import Logo from "./Logo";
@@ -11,20 +12,17 @@ type UIMsg = api.Message;
 // 백엔드가 답을 찾지 못했을 때의 문구. 이때는 근거를 보여주지 않는다
 const NOT_FOUND = "문서에서 찾을 수 없습니다";
 
-type Doc = { source: string; chunks: number };
-
-const docsKey = () => `docs:${api.getUser()}`;
-const loadDocs = (): Doc[] => {
-  try {
-    return JSON.parse(localStorage.getItem(docsKey()) ?? "[]");
-  } catch {
-    return [];
-  }
-};
+// 모두 기본 문서에 답이 있는 질문이다
+const EXAMPLES = [
+  "크레딧을 환불받을 수 있나요?",
+  "내 프롬프트가 로그에 저장되나요?",
+  "무료 요금제는 하루에 몇 번 요청할 수 있나요?",
+  "크레딧에도 유효기간이 있나요?",
+];
 
 // 백엔드는 세션 제목을 주지 않으므로 첫 질문을 이 브라우저에 기억해 둔다
 type Titles = Record<string, string>;
-const titlesKey = () => `titles:${api.getUser()}`;
+const titlesKey = (user = api.getUser()) => `titles:${user}`;
 const loadTitles = (): Titles => {
   try {
     return JSON.parse(localStorage.getItem(titlesKey()) ?? "{}");
@@ -45,8 +43,11 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
-  const [docs, setDocs] = useState<Doc[]>([]);
-  const [titles, setTitles] = useState<Titles>({});
+  const [docs, setDocs] = useState<api.Doc[]>([]);
+  const [viewing, setViewing] = useState<api.Doc | null>(null);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [joining, setJoining] = useState(false);
+  const [titles, setTitles] = useState<Titles>(loadTitles);
   const [menuOpen, setMenuOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -55,11 +56,13 @@ export default function App() {
   function logout() {
     if (api.isGuest()) {
       // 게스트는 매번 새 계정이므로 이 브라우저에 남긴 기록도 지운다
-      localStorage.removeItem(docsKey());
       localStorage.removeItem(titlesKey());
     }
     api.clearToken();
     setLoggedIn(false);
+    setJoining(false);
+    setViewing(null);
+    setRemaining(null);
     setSessions([]);
     setMessages([]);
     setDocs([]);
@@ -95,13 +98,57 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
-    if (loggedIn) {
-      refreshSessions();
-      setDocs(loadDocs());
-      setTitles(loadTitles());
+  async function refreshDocs() {
+    try {
+      setDocs(await api.listDocuments());
+    } catch (e) {
+      handleError(e);
     }
-  }, [loggedIn]);
+  }
+
+  async function refreshRemaining() {
+    try {
+      setRemaining(await api.getRemaining());
+    } catch {
+      // 안내용 숫자라 불러오지 못하면 숨기기만 한다
+      setRemaining(null);
+    }
+  }
+
+  function refreshAll() {
+    refreshSessions();
+    refreshDocs();
+    refreshRemaining();
+  }
+
+  // 로그인된 채로 페이지를 열었을 때 한 번 불러온다. 이후 로그인은 enter가 처리한다
+  useEffect(() => {
+    if (!loggedIn) return;
+    // 상태는 모두 응답을 받은 뒤에 바뀐다
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    refreshAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function enter(previousUser: string, transferred: boolean) {
+    const previousKey = titlesKey(previousUser);
+    if (previousUser && previousUser !== api.getUser()) {
+      const previousTitles = localStorage.getItem(previousKey);
+      if (transferred && previousTitles)
+        localStorage.setItem(titlesKey(), previousTitles);
+      localStorage.removeItem(previousKey);
+    }
+    // 기록을 옮겼으면 보던 대화를 그대로 이어간다
+    if (!transferred) {
+      newChat();
+      setMode(api.isGuest() ? "doc" : "chat");
+    }
+    setError("");
+    setJoining(false);
+    setTitles(loadTitles());
+    setLoggedIn(true);
+    refreshAll();
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -155,15 +202,14 @@ export default function App() {
     setError("");
     setUploading(true);
     try {
-      const r = await api.uploadDocument(file);
-      const next = [r, ...docs.filter((d) => d.source !== r.source)];
-      setDocs(next);
-      localStorage.setItem(docsKey(), JSON.stringify(next));
+      await api.uploadDocument(file);
       setMode("doc");
+      await refreshDocs();
     } catch (err) {
       handleError(err);
     } finally {
       setUploading(false);
+      refreshRemaining();
     }
   }
 
@@ -179,8 +225,8 @@ export default function App() {
     });
   }
 
-  async function send() {
-    const question = input.trim();
+  async function send(text = input) {
+    const question = text.trim();
     if (!question || loading) return;
 
     setInput("");
@@ -210,20 +256,18 @@ export default function App() {
       handleError(e);
     } finally {
       setLoading(false);
+      refreshRemaining();
     }
   }
 
-  if (!loggedIn) {
+  if (!loggedIn || joining) {
+    const previousUser = api.getUser();
     return (
       <Login
-        notice={error}
-        onSuccess={(guestDocs) => {
-          setError("");
-          if (guestDocs)
-            localStorage.setItem(docsKey(), JSON.stringify(guestDocs));
-          setMode(guestDocs ? "doc" : "chat");
-          setLoggedIn(true);
-        }}
+        key={joining ? "join" : "login"}
+        notice={joining ? "" : error}
+        onSuccess={(transferred) => enter(previousUser, transferred)}
+        onCancel={joining ? () => setJoining(false) : undefined}
       />
     );
   }
@@ -232,6 +276,14 @@ export default function App() {
   const user = guest ? "게스트" : api.getUser();
   const empty = messages.length === 0;
   const titleOf = (id: string) => titles[id] ?? `대화 ${id.slice(0, 6)}`;
+  const docTitleOf = (source: string) =>
+    docs.find((d) => d.source === source)?.title ?? source;
+  const hasOwnDoc = docs.some((d) => !d.base);
+
+  function openJoin() {
+    setMenuOpen(false);
+    setJoining(true);
+  }
 
   return (
     <div className="app">
@@ -281,25 +333,27 @@ export default function App() {
           ))}
         </ul>
 
-        <h2
-          title={
-            guest ? undefined : "이 브라우저에서 업로드한 문서만 표시됩니다"
-          }
-        >
-          {guest ? "기본 문서" : "문서"}
-        </h2>
+        <h2>문서</h2>
         <ul className="docs">
           {docs.length === 0 && (
-            <li className="none">{guest ? "기본 문서를 불러오지 못했어요" : "이 브라우저에서 올린 문서가 없어요"}</li>
+            <li className="none">{guest ? "문서를 불러오지 못했어요" : "아직 올린 문서가 없어요"}</li>
           )}
           {docs.map((d) => (
-            <li key={d.source}>
-              <Icon name="file" />
-              <span title={d.source}>{d.source}</span>
-              <small>{d.chunks}개 조각</small>
+            <li key={`${d.base}:${d.source}`}>
+              <button title={`${d.title} 원문 보기`} onClick={() => setViewing(d)}>
+                <Icon name="file" />
+                <span>{d.title}</span>
+                {guest && !d.base && <small>내 문서</small>}
+              </button>
             </li>
           ))}
         </ul>
+
+        {guest && (
+          <button className="join" onClick={openJoin} disabled={loading || uploading}>
+            가입하고 이어서 쓰기
+          </button>
+        )}
 
         <div className="account">
           <span className="avatar" aria-hidden="true">
@@ -329,6 +383,11 @@ export default function App() {
             <Icon name="menu" />
           </button>
           <span>{empty ? "새 대화" : titleOf(sessionId)}</span>
+          {guest && (
+            <button className="join-small" onClick={openJoin} disabled={loading || uploading}>
+              가입
+            </button>
+          )}
         </header>
 
         {empty ? (
@@ -343,12 +402,21 @@ export default function App() {
               )}
             </h1>
             <p>
-              {guest
-                ? "준비된 OpenRouter 문서에서 답을 찾고, 근거가 된 부분을 함께 보여드려요."
+              {guest && mode === "doc"
+                ? "여러 AI 모델을 하나의 API로 쓰는 서비스, OpenRouter의 문서를 준비해 뒀어요. 내 TXT 파일을 올려서 물어봐도 돼요."
                 : mode === "doc"
                 ? "올려둔 문서에서 답을 찾고, 근거가 된 부분을 함께 보여드려요."
                 : "자유롭게 대화하거나, 문서 모드로 바꿔 내 자료에 질문해 보세요."}
             </p>
+            {guest && mode === "doc" && (
+              <ul className="examples" aria-label="예시 질문">
+                {EXAMPLES.map((q) => (
+                  <li key={q}>
+                    <button onClick={() => send(q)}>{q}</button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         ) : (
           <div className="messages">
@@ -383,7 +451,7 @@ export default function App() {
                     </Markdown>
                   )}
                   {m.sources && !m.content.startsWith(NOT_FOUND) && (
-                    <Sources items={m.sources} />
+                    <Sources items={m.sources} titleOf={docTitleOf} />
                   )}
                 </div>
               ))}
@@ -421,56 +489,69 @@ export default function App() {
               }}
             />
             <div className="tools">
-              {guest ? (
-                <span className="guest-note">
-                  게스트는 기본 문서 검색만 할 수 있어요
-                </span>
-              ) : (
-                <>
-                  <div className="modes" role="group" aria-label="대화 모드">
-                    <button
-                      aria-pressed={mode === "chat"}
-                      onClick={() => setMode("chat")}
-                    >
-                      일반
-                    </button>
-                    <button
-                      aria-pressed={mode === "doc"}
-                      onClick={() => setMode("doc")}
-                    >
-                      문서
-                    </button>
-                  </div>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".txt"
-                    hidden
-                    onChange={handleUpload}
-                  />
-                  <button
-                    className="upload"
-                    disabled={uploading}
-                    onClick={() => fileRef.current?.click()}
-                    title="TXT 파일, 최대 1MB"
-                  >
-                    <Icon name="file" />
-                    {uploading ? "올리는 중…" : "TXT 올리기"}
-                  </button>
-                </>
-              )}
+              <div className="modes" role="group" aria-label="대화 모드">
+                <button
+                  aria-pressed={mode === "chat"}
+                  onClick={() => setMode("chat")}
+                >
+                  일반
+                </button>
+                <button
+                  aria-pressed={mode === "doc"}
+                  onClick={() => setMode("doc")}
+                >
+                  문서
+                </button>
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".txt"
+                hidden
+                onChange={handleUpload}
+              />
+              <button
+                className="upload"
+                disabled={uploading}
+                onClick={() => fileRef.current?.click()}
+                title={
+                  guest
+                    ? "TXT 파일 1개, 최대 100KB. 새로 올리면 이전 문서를 대신해요"
+                    : "TXT 파일, 최대 1MB"
+                }
+              >
+                <Icon name="file" />
+                {uploading
+                  ? "올리는 중…"
+                  : guest && hasOwnDoc
+                  ? "TXT 바꾸기"
+                  : "TXT 올리기"}
+              </button>
               <button
                 className="send"
                 aria-label="전송"
-                onClick={send}
+                onClick={() => send()}
                 disabled={loading || !input.trim()}
               >
                 <Icon name="send" />
               </button>
             </div>
           </div>
+          {remaining !== null && (
+            <p className="usage">
+              {remaining === 0
+                ? "오늘 쓸 수 있는 횟수를 모두 썼어요. 내일 다시 이용해 주세요."
+                : `오늘 ${remaining}회 남음${
+                    mode === "doc" ? " · 이어지는 문서 질문은 2회씩 줄어요" : ""
+                  }`}
+            </p>
+          )}
         </div>
       </main>
+
+      {viewing && (
+        <DocViewer doc={viewing} onClose={() => setViewing(null)} />
+      )}
     </div>
   );
 }
