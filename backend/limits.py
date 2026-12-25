@@ -38,14 +38,29 @@ def hash_ip(ip):
     # IP 원문은 저장하지 않는다
     return hmac.new(SECRET_KEY.encode("utf-8"), ip.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
-def reserve_calls(username, ip, calls):
-    """호출 calls회를 미리 차감한다. 한도를 넘으면 아무것도 차감하지 않고 LimitExceeded."""
-    today = datetime.now(timezone.utc).date().isoformat()
-    scopes = [
+def get_scopes(username, ip):
+    return [
         ("total", get_limit("DAILY_LIMIT_TOTAL"), TOTAL_MESSAGE),
         (f"user:{username}", get_limit("DAILY_LIMIT_PER_USER"), PERSONAL_MESSAGE),
         (f"ip:{hash_ip(ip)}", get_limit("DAILY_LIMIT_PER_IP"), PERSONAL_MESSAGE),
     ]
+
+def today_utc():
+    return datetime.now(timezone.utc).date().isoformat()
+
+def remaining_calls(username, ip):
+    """사용자, IP, 전체 한도 중 가장 적게 남은 횟수."""
+    conn = sqlite3.connect(database.DB_PATH)
+    try:
+        used = dict(conn.execute("SELECT scope, calls FROM api_usage WHERE day = ?", (today_utc(),)))
+    finally:
+        conn.close()
+    return max(0, min(limit - used.get(scope, 0) for scope, limit, _ in get_scopes(username, ip)))
+
+def reserve_calls(username, ip, calls):
+    """호출 calls회를 미리 차감한다. 한도를 넘으면 아무것도 차감하지 않고 LimitExceeded."""
+    today = today_utc()
+    scopes = get_scopes(username, ip)
 
     conn = sqlite3.connect(database.DB_PATH, isolation_level = None)
     try:

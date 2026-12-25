@@ -123,6 +123,17 @@ def test_every_ai_endpoint_is_limited(monkeypatch, path):
 
     assert client.post(path, **body).status_code == 429
 
+def test_usage_reports_smallest_remaining(monkeypatch):
+    set_limits(monkeypatch, user = 10, ip = 20, total = 4)
+    headers = guest()
+    ask(headers)
+    assert client.get("/usage", headers = headers).json() == {"remaining": 3}
+
+    set_limits(monkeypatch, user = 2, ip = 20, total = 45)
+    assert client.get("/usage", headers = headers).json() == {"remaining": 1}
+    ask(headers, "other")
+    assert client.get("/usage", headers = headers).json() == {"remaining": 0}
+
 def test_forwarded_for_is_ignored_by_default(monkeypatch):
     set_limits(monkeypatch, ip = 1)
     ask(guest() | {"X-Forwarded-For": "1.1.1.1"})

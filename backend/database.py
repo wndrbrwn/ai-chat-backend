@@ -173,6 +173,18 @@ def delete_messages(username, session_id):
     finally:    
         conn.close()
 
+def transfer_messages(old_username, new_username):
+    """게스트의 대화를 새로 가입한 계정으로 옮긴다."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn.execute(
+            "UPDATE chat_messages SET username = ? WHERE username = ?",
+            (new_username, old_username)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
 def update_message(message_id, new_content):
     conn = sqlite3.connect(DB_PATH)
     

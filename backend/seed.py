@@ -12,6 +12,13 @@ BASE_DIR = Path(__file__).parent
 SEED_PATH = BASE_DIR / "seed" / "base_docs.json"
 # 기본 문서의 소유자 이름. 회원가입으로는 만들 수 없다
 BASE_USER = "__base__"
+# 화면에 파일명 대신 보여줄 이름
+BASE_TITLES = {
+    "openrouter_api_quickstart.txt": "API 시작 가이드",
+    "openrouter_faq_billing.txt": "요금제 안내",
+    "openrouter_faq_general.txt": "자주 묻는 질문",
+    "openrouter_terms.txt": "이용약관 (영문)",
+}
 
 
 class SeedError(Exception):

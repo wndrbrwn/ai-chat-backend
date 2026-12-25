@@ -270,10 +270,6 @@ mark {
   color: var(--muted);
   font-size: 13px;
 }
-.guest-note {
-  color: var(--muted);
-  font-size: 13px;
-}
 .switch {
   color: var(--muted);
   font-size: 14px;
@@ -414,9 +410,21 @@ li:hover > .remove,
   background: none;
   color: var(--danger);
 }
-.docs li:not(.none) {
+.docs button {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
   padding: 6px 10px;
+  text-align: left;
+  border-radius: 8px;
+}
+.docs button:hover {
+  background: var(--hover);
+}
+.docs button:focus-visible {
+  outline-offset: -2px;
 }
 .docs .icon {
   width: 16px;
@@ -428,6 +436,31 @@ li:hover > .remove,
 .docs small {
   color: var(--muted);
   white-space: nowrap;
+}
+.join {
+  flex: none;
+  height: 42px;
+  margin-top: 12px;
+  font-weight: 600;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.join:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.join:disabled,
+.join-small:disabled {
+  opacity: 0.55;
+}
+.join-small {
+  margin-left: auto;
+  padding: 6px 8px;
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .account {
   display: flex;
@@ -485,6 +518,25 @@ main.empty {
   margin-top: 10px;
   color: var(--muted);
   font-size: 16px;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 0;
+  list-style: none;
+}
+.examples button {
+  padding: 8px 14px;
+  font-size: 14px;
+  text-align: left;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.examples button:hover {
+  background: var(--hover);
 }
 .messages {
   flex: 1;
@@ -673,6 +725,12 @@ main.empty {
 .dock {
   padding-bottom: 20px;
 }
+.usage {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
 .dock .error {
   margin-bottom: 10px;
 }
@@ -761,6 +819,49 @@ main.empty {
 .send:disabled {
   background: var(--hover);
   color: var(--muted);
+}
+
+/* 문서 원문 */
+.viewer {
+  width: min(calc(100% - 32px), 760px);
+  height: min(84dvh, 900px);
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.viewer::backdrop {
+  background: rgb(8 18 15 / 50%);
+}
+.viewer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.viewer header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.viewer h2 {
+  font-size: 17px;
+}
+.viewer pre {
+  flex: 1;
+  margin: 0;
+  padding: 20px;
+  overflow-y: auto;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.viewer .error {
+  margin: 20px;
 }
 
 @media (hover: none) {
